@@ -1,4 +1,4 @@
-# ParamIntel v0.11.1 — Baseline Evidence Integrity (release candidate)
+# ParamIntel v0.11.1: Baseline Evidence Integrity (release candidate)
 
 ParamIntel v0.11.1 makes completed scan reports explain whether the operator's intended HTTP baseline status matched the observed stable status.
 

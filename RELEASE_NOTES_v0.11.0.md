@@ -1,4 +1,4 @@
-# ParamIntel v0.11.0 — Evidence-Guided Adaptive Rescue
+# ParamIntel v0.11.0: Evidence-Guided Adaptive Rescue
 
 ParamIntel v0.11.0 improves how a bounded semantic-rescue request budget is spent.
 
@@ -22,11 +22,11 @@ Direct application evidence outranks weaker hypotheses. AI candidate provenance 
 
 ## Evidence tiers
 
-- **A — direct application evidence:** actionable context-response and OpenAPI response-only candidates.
-- **B — contextual / structural evidence:** scaffoldable response-derived candidates and strong local semantic matches.
-- **C — AI candidate hypotheses.**
-- **D — local semantic heuristics:** built-in profiles such as `debug`, `format`, `sort`, and `order`.
-- **E — generic candidates.**
+- **A (direct application evidence):** actionable context-response and OpenAPI response-only candidates.
+- **B (contextual / structural evidence):** scaffoldable response-derived candidates and strong local semantic matches.
+- **C: AI candidate hypotheses.**
+- **D (local semantic heuristics):** built-in profiles such as `debug`, `format`, `sort`, and `order`.
+- **E: generic candidates.**
 
 ## Request accounting
 

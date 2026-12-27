@@ -1,4 +1,4 @@
-# ParamIntel v0.9.3 — Supported Go Runtime Baseline
+# ParamIntel v0.9.3: Supported Go Runtime Baseline
 
 ParamIntel v0.9.3 is a transport and build-baseline maintenance release.
 
@@ -40,9 +40,9 @@ Keeping ParamIntel's supported runtime on maintained Go releases is therefore pa
 Before changing the minimum version, ParamIntel's full release gate was executed across:
 
 ```text
-Go 1.23.x — historical reference
-Go 1.26.x — supported minimum
-Go 1.27.x — supported line
+Go 1.23.x: historical reference
+Go 1.26.x: supported minimum
+Go 1.27.x: supported line
 ```
 
 All three lanes passed:

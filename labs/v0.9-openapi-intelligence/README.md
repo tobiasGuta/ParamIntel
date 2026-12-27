@@ -37,7 +37,7 @@ go build -o .\paramintel.exe .\cmd\paramintel
 
 Release builds should report `ParamIntel v0.9.0` with `.\paramintel.exe -version`.
 
-## 3. Acceptance A — real existing-parent candidate
+## 3. Acceptance A: real existing-parent candidate
 
 ```powershell
 .\paramintel.exe `
@@ -66,7 +66,7 @@ Required result:
 
 The OpenAPI metadata itself must not increase confidence or create evidence. The normal ParamIntel verifier remains authoritative.
 
-## 4. Acceptance B — generic sibling noise must be rejected
+## 4. Acceptance B: generic sibling noise must be rejected
 
 ```powershell
 .\paramintel.exe `
@@ -94,7 +94,7 @@ Required result:
 
 This proves OpenAPI candidate selection does not bypass the negative-control invariant.
 
-## 5. Acceptance C — OpenAPI scaffold descriptor remains withheld
+## 5. Acceptance C: OpenAPI scaffold descriptor remains withheld
 
 ```powershell
 .\paramintel.exe `

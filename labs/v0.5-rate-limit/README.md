@@ -37,7 +37,7 @@ Expected:
 ParamIntel v0.5.0
 ```
 
-## 2. Lab A — mid-scan 429 evidence integrity
+## 2. Lab A: mid-scan 429 evidence integrity
 
 Create a raw request:
 
@@ -89,7 +89,7 @@ Expected:
 False
 ```
 
-## 3. Lab B — asymmetric candidate/control limiter
+## 3. Lab B: asymmetric candidate/control limiter
 
 Create the request:
 
@@ -153,7 +153,7 @@ Expected:
 False
 ```
 
-## 4. Lab C — global request-start pacing
+## 4. Lab C: global request-start pacing
 
 Create the request:
 

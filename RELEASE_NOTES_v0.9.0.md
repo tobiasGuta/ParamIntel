@@ -1,4 +1,4 @@
-# ParamIntel v0.9.0 — Local OpenAPI Candidate Intelligence
+# ParamIntel v0.9.0: Local OpenAPI Candidate Intelligence
 
 ParamIntel v0.9.0 adds **local OpenAPI candidate intelligence** while preserving ParamIntel's core evidence model: schema metadata may shape hypotheses, but only live application behavior, repeated verification, paired random-name controls, and existing confidence/evidence rules may produce a finding.
 
@@ -22,7 +22,7 @@ ParamIntel v0.9.0 adds **local OpenAPI candidate intelligence** while preserving
 
 ## Core release rule
 
-> OpenAPI may tell ParamIntel what is worth testing, where it may belong, and—in a narrow scalar case—which JSON type to use. Only live application behavior, repeated trials, paired random-name controls, and existing confidence/evidence rules may produce a finding.
+> OpenAPI may tell ParamIntel what is worth testing, where it may belong, and (in a narrow scalar case) which JSON type to use. Only live application behavior, repeated trials, paired random-name controls, and existing confidence/evidence rules may produce a finding.
 
 Schema metadata is hypothesis input, not proof of runtime behavior.
 

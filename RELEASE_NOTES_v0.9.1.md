@@ -1,4 +1,4 @@
-# ParamIntel v0.9.1 — Response Decoding Reliability
+# ParamIntel v0.9.1: Response Decoding Reliability
 
 ParamIntel v0.9.1 is a focused patch release for replayed HTTP requests captured from mobile applications.
 

@@ -1,4 +1,4 @@
-# ParamIntel v0.10.0 — AI Semantic Value Advisor
+# ParamIntel v0.10.0: AI Semantic Value Advisor
 
 ParamIntel v0.10.0 adds a second bounded AI reasoning layer for a problem the deterministic value-aware engine cannot always solve:
 

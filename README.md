@@ -18,7 +18,7 @@ A stable HTTP status is reproducible evidence, but it does not prove the request
 paramintel -request request.txt -expect-baseline-status 200
 ```
 
-ParamIntel samples the baseline first, then **stops before discovery and AI candidate generation** if the observed status is unstable or does not match the expected status (for example, a consistent HTTP 401). A matching status is a necessary check, **not proof of authentication**: use an endpoint and response context that confirm the intended identity and session. The option defaults to `0` (disabled), preserving the existing ability to study stable 401 responses intentionally. Status codes from 100 through 599 are accepted. This guard does not change 200 + `Retry-After` classification.
+ParamIntel samples the baseline first, then stops before discovery and AI candidate generation if the observed status is unstable or does not match the expected status (for example, a consistent HTTP 401). A matching status is a necessary check, not proof of authentication: use an endpoint and response context that confirm the intended identity and session. The option defaults to `0` (disabled), preserving the existing ability to study stable 401 responses intentionally. Status codes from 100 through 599 are accepted. This guard does not change 200 + `Retry-After` classification.
 
 ### Baseline status evidence in JSON (v0.11.1)
 
@@ -35,13 +35,13 @@ Completed scan reports now include a `baseline.status_evidence` object, separate
 
 With no explicit status expectation, `expected_status_code` is omitted and `expectation` is `"not_configured"`. A deliberately expected HTTP 401 can also produce `"matched"`. The first observed status is labeled as such because the baseline may be unstable when no expectation is configured. Status-intent comparison is *not* proof that a session is authenticated; confirm identity and expected response context separately.
 
-A supplied expectation that is unstable or mismatched still fails closed **before discovery**, and no normal findings report is written. The JSON audit is included only in completed reports. The status audit does not contain captured cookies, bearer tokens, or response bodies, and it does not alter paired controls, rate-limit classification, confidence, or AI behavior.
+A supplied expectation that is unstable or mismatched still fails closed before discovery, and no normal findings report is written. The JSON audit is included only in completed reports. The status audit does not contain captured cookies, bearer tokens, or response bodies, and it does not alter paired controls, rate-limit classification, confidence, or AI behavior.
 
 ### In-scan authentication-like status drift (v0.11.2)
 
-When `-expect-baseline-status` is set to a successful HTTP 2xx status, ParamIntel now treats a **later probe response of HTTP 401 or 403** as a signal to check whether the initial application state changed. The operator still has to confirm identity and session validity: HTTP status alone is not proof of authentication.
+When `-expect-baseline-status` is set to a successful HTTP 2xx status, ParamIntel now treats a later probe response of HTTP 401 or 403 as a signal to check whether the initial application state changed. The operator still has to confirm identity and session validity: HTTP status alone is not proof of authentication.
 
-For `GET`, `HEAD`, and `OPTIONS`, each anomalous probe triggers **two unmodified replay requests** using the original captured request. These rechecks use the same client, transport, request pacing, and credential headers as ordinary scans:
+For `GET`, `HEAD`, and `OPTIONS`, each anomalous probe triggers two unmodified replay requests using the original captured request. These rechecks use the same client, transport, request pacing, and credential headers as ordinary scans:
 
 - Both rechecks return the expected 2xx status: preserve the original 401/403 as candidate-specific behavior and continue the ordinary candidate/negative-control verifier.
 - Both rechecks return 401/403: abort the entire scan with a typed confirmed-drift error; no normal findings report is written.
@@ -49,28 +49,28 @@ For `GET`, `HEAD`, and `OPTIONS`, each anomalous probe triggers **two unmodified
 - HTTP 429 and HTTP 503 with valid Retry-After still use existing typed backoff handling. HTTP 200 with Retry-After is not reclassified.
 - State-changing request methods cannot safely issue *extra* unmodified replays: abort on an auth-like probe response without sending rechecks.
 
-At most **12 additional clean recheck requests per scan** are admitted. Exhaustion fails closed; these exceptional integrity-check requests are separate from the semantic-rescue request budget. No automatic credential refresh, cookie regeneration, authentication inference, or retry of the original candidate probe occurs.
+At most 12 additional clean recheck requests per scan are admitted. Exhaustion fails closed; these exceptional integrity-check requests are separate from the semantic-rescue request budget. No automatic credential refresh, cookie regeneration, authentication inference, or retry of the original candidate probe occurs.
 
-The safeguard is opt-in through an explicitly expected **2xx** status. Without `-expect-baseline-status`, discovery keeps its previous behavior. Status-preserving login pages (HTTP 200), login redirects, and other non-401/403 session changes are **outside this initial scope**.
+The safeguard is opt-in through an explicitly expected 2xx status. Without `-expect-baseline-status`, discovery keeps its previous behavior. Status-preserving login pages (HTTP 200), login redirects, and other non-401/403 session changes are outside this initial scope.
 
 ## Version progression
 
-ParamIntel has evolved in deliberate layers:
+ParamIntel added capabilities in this order:
 
-- **v0.3 — better candidate names:** derive high-signal JSON candidates from a related response;
-- **v0.4 — better candidate values:** rescue clean generic misses with bounded semantic values and same-value random-name controls;
-- **v0.5 — better evidence integrity:** keep known rate-limit/backoff responses out of evidence and optionally pace all requests;
-- **v0.6 — better candidate hypotheses:** optionally use an AI Candidate Advisor while keeping deterministic verification authoritative;
-- **v0.7 — better evidence fidelity:** learn stable response features and detect subtle non-JSON behavior without abandoning negative controls;
-- **v0.8 — deeper structured JSON discovery:** optionally test narrowly response-derived nested fields behind exactly one missing object parent;
-- **v0.9 — local OpenAPI candidate intelligence:** use a local OpenAPI document to derive high-signal response-only JSON hypotheses and, when unambiguous, choose safe boolean/integer probe types;
-- **v0.9.1 — response decoding reliability:** normalize replayed `Accept-Encoding` so Burp-captured mobile requests can use Go's transparent response decoding and retain JSON-semantic evidence;
-- **v0.9.2 — OpenAPI nullability consistency:** preserve nullable schema provenance and withhold schema-typed shortcuts from nullable scalar declarations;
-- **v0.9.3 — supported Go runtime baseline:** move the supported minimum to Go 1.26 and validate the full release gate on Go 1.26.x and Go 1.27.x;
-- **v0.10 — AI Semantic Value Advisor:** optionally propose bounded application-specific values for known candidates after deterministic value-aware discovery cleanly misses, while preserving the same candidate/control verification and confidence model.
-- **v0.11.2 — in-scan authentication-drift integrity:** bounded clean rechecks after anomalous 401/403 probe responses, with fail-closed status-drift diagnostics and side-effect-safe handling;
-- **v0.11.1 — baseline status evidence integrity:** record stable status and operator expectation in completed JSON reports without changing discovery or confidence;
-- **v0.11 — evidence-guided adaptive rescue:** rank bounded semantic-rescue work by deterministic application evidence, contextual relevance, and screening cost; expose per-candidate request accounting; and stop starting new semantic values when the remaining budget cannot complete paired-control verification.
+- **v0.3 (better candidate names):** derive high-signal JSON candidates from a related response;
+- **v0.4 (better candidate values):** rescue clean generic misses with bounded semantic values and same-value random-name controls;
+- **v0.5 (better evidence integrity):** keep known rate-limit/backoff responses out of evidence and optionally pace all requests;
+- **v0.6 (better candidate hypotheses):** optionally use an AI Candidate Advisor while keeping deterministic verification authoritative;
+- **v0.7 (better evidence fidelity):** learn stable response features and detect subtle non-JSON behavior without abandoning negative controls;
+- **v0.8 (deeper structured JSON discovery):** optionally test narrowly response-derived nested fields behind exactly one missing object parent;
+- **v0.9 (local OpenAPI candidate intelligence):** use a local OpenAPI document to derive high-signal response-only JSON hypotheses and, when unambiguous, choose safe boolean/integer probe types;
+- **v0.9.1 (response decoding reliability):** normalize replayed `Accept-Encoding` so Burp-captured mobile requests can use Go's transparent response decoding and retain JSON-semantic evidence;
+- **v0.9.2 (OpenAPI nullability consistency):** preserve nullable schema provenance and withhold schema-typed shortcuts from nullable scalar declarations;
+- **v0.9.3 (supported Go runtime baseline):** move the supported minimum to Go 1.26 and validate the full release gate on Go 1.26.x and Go 1.27.x;
+- **v0.10 (AI Semantic Value Advisor):** optionally propose bounded application-specific values for known candidates after deterministic value-aware discovery cleanly misses, while preserving the same candidate/control verification and confidence model.
+- **v0.11.2 (in-scan authentication-drift integrity):** bounded clean rechecks after anomalous 401/403 probe responses, with fail-closed status-drift diagnostics and side-effect-safe handling;
+- **v0.11.1 (baseline status evidence integrity):** record stable status and operator expectation in completed JSON reports without changing discovery or confidence;
+- **v0.11 (evidence-guided adaptive rescue):** rank bounded semantic-rescue work by deterministic application evidence, contextual relevance, and screening cost; expose per-candidate request accounting; and stop starting new semantic values when the remaining budget cannot complete paired-control verification.
 
 The current governing rule is:
 
@@ -80,7 +80,7 @@ Schema metadata and AI output are hypothesis input, not evidence.
 
 ## What v0.11 adds
 
-v0.11 changes **where ParamIntel spends a bounded semantic-rescue request budget**, not what counts as evidence.
+v0.11 changes where ParamIntel spends a bounded semantic-rescue request budget, not what counts as evidence.
 
 - Application-backed evidence outranks weaker AI/local/generic hypotheses during value-aware rescue.
 - Ranking is deterministic and lexicographic: evidence tier, source priority, contextual relevance, lower screening cost, then stable existing order.
@@ -174,12 +174,12 @@ If the server reacts to every unknown boolean property, candidate and control bo
 
 ### OpenAPI input hardening (review candidate)
 
-Local OpenAPI files are admitted through a bounded read (default **16 MiB**;
-`-openapi-max-bytes` can override this up to **64 MiB**). Oversized files are
+Local OpenAPI files are admitted through a bounded read (default 16 MiB;
+`-openapi-max-bytes` can override this up to 64 MiB). Oversized files are
 rejected before any HTTP probing. The direct `schemaintel.Parse` API also
 checks a default input limit before model construction.
 
-When working with a locally saved **untrusted** specification on Linux, use
+When working with a locally saved untrusted specification on Linux, use
 `-openapi-untrusted` to parse and analyze the input in a separate worker
 process. Its data/mmap allocation limit and CPU limit are enforced by the
 Linux kernel, with a parent-controlled wall-clock deadline. The worker

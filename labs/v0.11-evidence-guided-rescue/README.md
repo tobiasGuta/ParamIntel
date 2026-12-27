@@ -11,7 +11,7 @@ It covers four separate questions:
 
 The lab listens only on `127.0.0.1:41782`.
 
-## Fast path — automated deterministic benchmark
+## Fast path: automated deterministic benchmark
 
 From the repository root:
 
@@ -80,7 +80,7 @@ The commands below write one JSON report per scenario so the `value_aware` metri
 
 ---
 
-## Scenario A — application context beats weaker candidates
+## Scenario A: application context beats weaker candidates
 
 Ground truth:
 
@@ -127,7 +127,7 @@ Expected acceptance:
 
 ---
 
-## Scenario B — cheaper equal-evidence candidate wins
+## Scenario B: cheaper equal-evidence candidate wins
 
 Ground truth:
 
@@ -176,7 +176,7 @@ Expected acceptance:
 
 ---
 
-## Scenario C — 17-candidate zero-signal control
+## Scenario C: 17-candidate zero-signal control
 
 Ground truth:
 
@@ -217,7 +217,7 @@ This is intentionally a modest saving. The scheduler does not truncate semantic 
 
 ---
 
-## Scenario D — Gemini application-specific value
+## Scenario D: Gemini application-specific value
 
 Ground truth:
 
@@ -312,10 +312,10 @@ The dedicated lab passes when:
 
 | Scenario | Expected |
 | --- | --- |
-| A — context ranking | `format=json` verified in 8 rescue requests |
-| B — cost tie-break | `order=asc` verified in 8 rescue requests |
-| C — zero signal | 0 findings, 57 miss requests |
-| D — no-AI control | no `visibility` finding |
-| D — Gemini | `visibility=internal` independently verified |
+| A: context ranking | `format=json` verified in 8 rescue requests |
+| B: cost tie-break | `order=asc` verified in 8 rescue requests |
+| C: zero signal | 0 findings, 57 miss requests |
+| D: no-AI control | no `visibility` finding |
+| D: Gemini | `visibility=internal` independently verified |
 
 Do not change verification thresholds or semantic profiles to make a scenario pass. If observed numbers differ, inspect the report and update the implementation or documented expectation only after understanding why.

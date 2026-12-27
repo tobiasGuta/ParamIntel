@@ -1,4 +1,4 @@
-# ParamIntel v0.9 Slice 3 — Schema-Typed Probe Manual Acceptance
+# ParamIntel v0.9 Slice 3: Schema-Typed Probe Manual Acceptance
 
 This localhost-only lab validates the v0.9 Slice 3 rule that OpenAPI may influence a candidate's JSON scalar **probe type**, while the existing repeated verifier and paired random-name control remain authoritative.
 
@@ -42,7 +42,7 @@ endpoints: POST /boolean-real, POST /boolean-noise, POST /integer-real, POST /un
 
 Leave that terminal running.
 
-## 3. Acceptance A — strict boolean field
+## 3. Acceptance A: strict boolean field
 
 Run from the repository root:
 
@@ -90,7 +90,7 @@ source: openapi_response_only_json_property
 declared_types: [boolean]
 ```
 
-## 4. Acceptance B — generic boolean behavior must be rejected
+## 4. Acceptance B: generic boolean behavior must be rejected
 
 ```powershell
 .\paramintel.exe `
@@ -122,7 +122,7 @@ The output must contain zero findings.
 Get-Content .\labs\v0.9-schema-typed-probes\boolean-noise-findings.json
 ```
 
-## 5. Acceptance C — strict integer field
+## 5. Acceptance C: strict integer field
 
 ```powershell
 .\paramintel.exe `
@@ -156,7 +156,7 @@ The output must contain exactly one finding.
 Get-Content .\labs\v0.9-schema-typed-probes\integer-real-findings.json
 ```
 
-## 6. Acceptance D — union declaration must not authorize typed probing
+## 6. Acceptance D: union declaration must not authorize typed probing
 
 The OpenAPI response schema declares:
 

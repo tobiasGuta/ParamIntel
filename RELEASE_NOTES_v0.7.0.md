@@ -1,4 +1,4 @@
-# ParamIntel v0.7.0 — Evidence Fidelity
+# ParamIntel v0.7.0: Evidence Fidelity
 
 ParamIntel v0.7.0 improves the fidelity of deterministic response comparison, especially for dynamic non-JSON responses.
 

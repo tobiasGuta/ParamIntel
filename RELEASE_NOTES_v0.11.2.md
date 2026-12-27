@@ -1,4 +1,4 @@
-# ParamIntel v0.11.2 — In-Scan Authentication-Drift Evidence Integrity
+# ParamIntel v0.11.2: In-Scan Authentication-Drift Evidence Integrity
 
 **Status: Release candidate; not yet tagged or published.**
 

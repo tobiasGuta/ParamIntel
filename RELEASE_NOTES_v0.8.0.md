@@ -1,4 +1,4 @@
-# ParamIntel v0.8.0 — Deeper Structured JSON Discovery
+# ParamIntel v0.8.0: Deeper Structured JSON Discovery
 
 ParamIntel v0.8.0 adds **controlled one-level JSON scaffolding** for high-confidence candidates derived from a related JSON response.
 

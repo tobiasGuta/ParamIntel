@@ -1,4 +1,4 @@
-# ParamIntel v0.9.2 — OpenAPI Nullability Consistency
+# ParamIntel v0.9.2: OpenAPI Nullability Consistency
 
 ParamIntel v0.9.2 is a focused correctness release for OpenAPI schema-typed probing.
 
@@ -71,4 +71,4 @@ Schema metadata remains hypothesis/probe-selection input only. Findings still re
 
 ## Origin
 
-The issue was surfaced by ParamIntel Watch from a real-world OpenAPI 3.0/3.1 compatibility pattern, then confirmed with an isolated A–D experiment before any production behavior changed.
+The issue was surfaced by ParamIntel Watch from a real-world OpenAPI 3.0/3.1 compatibility pattern, then confirmed with an isolated A-D experiment before any production behavior changed.
