@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         go:
-          - '1.26.11'
-          - '1.27.4'
+          - '1.26.12'
+          - '1.27.5'
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -54,13 +54,13 @@ jobs:
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o paramintel-windows-amd64.exe ./cmd/paramintel
 
   vulnerability-check:
-    name: govulncheck (Go 1.27.4)
+    name: govulncheck (Go 1.27.5)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: true
       - name: Check reachable Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
@@ -74,13 +74,13 @@ jobs:
       matrix:
         include:
           - label: Go 1.26 legacy JSON
-            go: '1.26.11'
+            go: '1.26.12'
             goexperiment: ''
           - label: Go 1.27 JSON v2 backend
-            go: '1.27.4'
+            go: '1.27.5'
             goexperiment: ''
           - label: Go 1.27 legacy JSON backend
-            go: '1.27.4'
+            go: '1.27.5'
             goexperiment: 'nojsonv2'
 
     steps:
