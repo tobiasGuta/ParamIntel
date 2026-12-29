@@ -201,6 +201,7 @@ func main() {
 		Transport:     requestCounter,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	tmpl.CanonicalJSON = discovery.TestsJSON(tmpl, locations, jsonDepth)
 	profile, baselineSnapshot, err := baseline.BuildWithSnapshot(ctx, client, tmpl, baselineN)
 	fatal(err)
 	fatal(checkBaselineStatusExpectation(profile, expectedBaselineStatus))

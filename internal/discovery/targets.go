@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -105,6 +106,11 @@ func collectExistingJSONTargets(obj map[string]any, parent string, depth, maxDep
 			collectExistingJSONTargets(child, model.JoinJSONPath(parent, k), depth+1, maxDepth, out)
 		}
 	}
+}
+
+// TestsJSON reports whether the effective discovery locations include JSON.
+func TestsJSON(tmpl model.RequestTemplate, locations []string, maxJSONDepth int) bool {
+	return slices.Contains(activeLocations(tmpl, locations, maxJSONDepth), model.LocationJSON)
 }
 
 func activeLocations(tmpl model.RequestTemplate, locations []string, maxJSONDepth int) []string {

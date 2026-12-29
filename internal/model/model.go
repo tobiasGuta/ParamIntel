@@ -6,10 +6,11 @@ import (
 )
 
 type RequestTemplate struct {
-	Method  string
-	URL     string
-	Headers http.Header
-	Body    []byte
+	Method        string
+	URL           string
+	Headers       http.Header
+	Body          []byte
+	CanonicalJSON bool
 }
 
 // ResponseFeatures holds deterministic response observations that can later be

@@ -273,13 +273,15 @@ func TestApplyRejectsInvalidTypedProbeValues(t *testing.T) {
 }
 
 func TestApplyCanonicalizesJSONBodyWithoutMutations(t *testing.T) {
-	tmpl := model.RequestTemplate{
-		Method:  "POST",
-		URL:     "https://example.test/api",
-		Headers: http.Header{"Content-Type": []string{"application/json"}},
-		Body:    []byte("{\n  \"z\": 1,\n  \"a\": 2,\n  \"a\": 3\n}"),
+	rawBody := []byte("{\n  \"z\": 1,\n  \"a\": 2,\n  \"a\": 3\n}")
+	canonicalTmpl := model.RequestTemplate{
+		Method:        "POST",
+		URL:           "https://example.test/api",
+		Headers:       http.Header{"Content-Type": []string{"application/json"}},
+		Body:          rawBody,
+		CanonicalJSON: true,
 	}
-	out, err := Apply(tmpl, nil)
+	out, err := Apply(canonicalTmpl, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,12 +289,23 @@ func TestApplyCanonicalizesJSONBodyWithoutMutations(t *testing.T) {
 		t.Fatalf("canonicalized body=%q want=%q", out.Body, `{"a":3,"z":1}`)
 	}
 
-	// Non-JSON, form, JSON array, and multi-value bodies remain unchanged.
+	// Without CanonicalJSON, original bytes must be preserved (e.g. HMAC-signed query-only scans).
+	rawTmpl := canonicalTmpl
+	rawTmpl.CanonicalJSON = false
+	rawOut, err := Apply(rawTmpl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rawOut.Body) != string(rawBody) {
+		t.Fatalf("non-canonical body modified: got=%q want=%q", rawOut.Body, rawBody)
+	}
+
+	// Non-JSON, form, JSON array, and multi-value bodies remain unchanged even with CanonicalJSON=true.
 	unchangedCases := []model.RequestTemplate{
-		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"text/plain"}}, Body: []byte("hello world")},
-		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}}, Body: []byte("a=1&b=2")},
-		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte("[1, 2, 3]")},
-		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte(`{"a":1}{"b":2}`)},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"text/plain"}}, Body: []byte("hello world"), CanonicalJSON: true},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}}, Body: []byte("a=1&b=2"), CanonicalJSON: true},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte("[1, 2, 3]"), CanonicalJSON: true},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte(`{"a":1}{"b":2}`), CanonicalJSON: true},
 	}
 	for _, tc := range unchangedCases {
 		got, err := Apply(tc, nil)

@@ -20,10 +20,11 @@ import (
 // candidates additionally require an explicit per-mutation authorization.
 func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.RequestTemplate, error) {
 	out := model.RequestTemplate{
-		Method:  tmpl.Method,
-		URL:     tmpl.URL,
-		Headers: tmpl.Headers.Clone(),
-		Body:    append([]byte(nil), tmpl.Body...),
+		Method:        tmpl.Method,
+		URL:           tmpl.URL,
+		Headers:       tmpl.Headers.Clone(),
+		Body:          append([]byte(nil), tmpl.Body...),
+		CanonicalJSON: tmpl.CanonicalJSON,
 	}
 	if out.Headers == nil {
 		out.Headers = make(http.Header)
@@ -109,7 +110,7 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 			return model.RequestTemplate{}, err
 		}
 		out.Body = encoded
-	} else if len(form) == 0 && len(bytes.TrimSpace(out.Body)) > 0 {
+	} else if tmpl.CanonicalJSON && len(form) == 0 && len(bytes.TrimSpace(out.Body)) > 0 {
 		contentType := strings.ToLower(out.Headers.Get("Content-Type"))
 		if !strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
 			if obj, err := decodeJSONObject(out.Body); err == nil {

@@ -225,8 +225,11 @@ func TestScanAbortsWhenCharacterizationIsRateLimited(t *testing.T) {
 	e := Engine{Client: srv.Client(), Config: Config{ChunkSize: 1, Trials: 1, MinConfidence: .60, Characterize: true}}
 	results, err := e.Scan(context.Background(), tmpl, profile, []string{"organization_id"})
 	requireRateLimitError(t, err)
-	if results != nil {
-		t.Fatalf("results=%+v; characterization backoff must abort normal scan result", results)
+	if len(results) != 1 || results[0].Name != "organization_id" {
+		t.Fatalf("results=%+v; characterization backoff must preserve already-verified finding", results)
+	}
+	if len(results[0].ValueProfile) != 0 || results[0].InferredType != "" {
+		t.Fatalf("rate-limited characterization must not contaminate parameter metadata: %+v", results[0])
 	}
 	if active.Load() != 4 {
 		t.Fatalf("active requests=%d want=4 (group, candidate, control, characterization)", active.Load())

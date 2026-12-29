@@ -233,7 +233,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 		}
 		if cfg.Characterize {
 			if err := e.characterize(ctx, tmpl, profile, candidate, &r); err != nil {
-				return partialResults(results, err)
+				return partialResults(append(results, r), err)
 			}
 		}
 		e.logVerification(r, true, cfg.MinConfidence)
@@ -409,7 +409,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 			r.DiscoveryValueKind = value.Kind
 			if cfg.Characterize {
 				if err := e.characterize(ctx, tmpl, profile, candidate, &r); err != nil {
-					return partialResults(results, err)
+					return partialResults(append(results, r), err)
 				}
 			}
 			e.logVerification(r, true, cfg.MinConfidence)

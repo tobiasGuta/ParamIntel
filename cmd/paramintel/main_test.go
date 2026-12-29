@@ -494,3 +494,70 @@ func TestCLIWritesIncompletePartialReportOnLateRateLimit(t *testing.T) {
 		t.Fatalf("expected partial verified parameter [debug], got: %+v", report.Parameters)
 	}
 }
+
+func TestCLIWritesIncompletePartialReportWhenCharacterizationRateLimited(t *testing.T) {
+	var debugCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("debug") {
+			// group (1) + verify trials=2 (2,3) succeed; characterization probe (4) hits 429.
+			if debugCalls.Add(1) >= 4 {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"debug_enabled":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	requestPath := filepath.Join(tmp, "request.txt")
+	wordlistPath := filepath.Join(tmp, "words.txt")
+	outputPath := filepath.Join(tmp, "partial-char.json")
+	raw := "GET /api/items HTTP/1.1\r\nHost: " + target.Host + "\r\n\r\n"
+	if err := os.WriteFile(requestPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wordlistPath, []byte("debug\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("go", "run", ".",
+		"-request", requestPath,
+		"-wordlist", wordlistPath,
+		"-scheme", "http",
+		"-locations", "query",
+		"-baseline", "3",
+		"-trials", "2",
+		"-chunk", "1",
+		"-characterize=true",
+		"-value-aware=false",
+		"-output", outputPath,
+	)
+	combined, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected non-zero exit on characterization 429, output:\n%s", combined)
+	}
+	rawReport, readErr := os.ReadFile(outputPath)
+	if readErr != nil {
+		t.Fatalf("expected partial report at %s: %v\noutput:\n%s", outputPath, readErr, combined)
+	}
+	var report model.ScanReport
+	if err := json.Unmarshal(rawReport, &report); err != nil {
+		t.Fatalf("decode partial report: %v\n%s", err, rawReport)
+	}
+	if !report.Incomplete || !strings.Contains(report.Error, "rate limit detected") {
+		t.Fatalf("expected incomplete=true with rate-limit error: %+v", report)
+	}
+	if len(report.Parameters) != 1 || report.Parameters[0].Name != "debug" {
+		t.Fatalf("expected partial verified parameter [debug], got: %+v", report.Parameters)
+	}
+}

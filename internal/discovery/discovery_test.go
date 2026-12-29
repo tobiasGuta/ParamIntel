@@ -644,14 +644,21 @@ func TestScanReturnsPartialVerifiedResultsOnLateRateLimit(t *testing.T) {
 }
 
 func TestBaselineAndJSONProbesUseSameJSONEncoding(t *testing.T) {
+	var baselineBodies []string
+	var callNum atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		body, _ := io.ReadAll(r.Body)
-		if string(body) == `{"a":3,"z":1}` {
-			_, _ = fmt.Fprint(w, `{"encoding":"canonical"}`)
+		if callNum.Add(1) <= 3 {
+			baselineBodies = append(baselineBodies, string(body))
+		}
+		var parsed map[string]any
+		_ = json.Unmarshal(body, &parsed)
+		if _, ok := parsed["debug"]; ok {
+			_, _ = fmt.Fprint(w, `{"encoding":"canonical","debug_enabled":true}`)
 			return
 		}
-		if strings.Contains(string(body), `"a":3`) && strings.Contains(string(body), `"z":1`) {
+		if string(body) == `{"a":3,"z":1}` || (parsed["a"] == float64(3) && parsed["z"] == float64(1)) {
 			_, _ = fmt.Fprint(w, `{"encoding":"canonical"}`)
 			return
 		}
@@ -659,30 +666,94 @@ func TestBaselineAndJSONProbesUseSameJSONEncoding(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	locations := []string{model.LocationJSON}
 	tmpl := model.RequestTemplate{
 		Method:  http.MethodPost,
 		URL:     srv.URL + "/api",
 		Headers: http.Header{"Content-Type": []string{"application/json"}},
 		Body:    []byte("{\n  \"z\": 1,\n  \"a\": 2,\n  \"a\": 3\n}"),
 	}
+	tmpl.CanonicalJSON = TestsJSON(tmpl, locations, 3)
+	if !tmpl.CanonicalJSON {
+		t.Fatal("expected TestsJSON to return true for json location")
+	}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(baselineBodies) != 3 {
+		t.Fatalf("expected 3 baseline bodies, got %d", len(baselineBodies))
+	}
+	for i, got := range baselineBodies {
+		if got != `{"a":3,"z":1}` {
+			t.Fatalf("baseline body[%d]=%q want canonical %q", i, got, `{"a":3,"z":1}`)
+		}
+	}
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:        locations,
+		ChunkSize:        2,
+		Trials:           2,
+		MinConfidence:    0.60,
+		PreflightControl: true,
+		Characterize:     false,
+		ValueAware:       false,
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Name != "debug" {
+		t.Fatalf("expected debug finding, got: %+v", results)
+	}
+}
+
+func TestQueryOnlyScanPreservesOriginalJSONBodyBytes(t *testing.T) {
+	rawBody := "{\n  \"z\": 1,\n  \"a\": 2\n}"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != rawBody {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, `{"error":"body signature mismatch","got":%q}`, string(body))
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			_, _ = fmt.Fprint(w, `{"ok":true,"debug_enabled":true}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	locations := []string{model.LocationQuery}
+	tmpl := model.RequestTemplate{
+		Method:  http.MethodPost,
+		URL:     srv.URL + "/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(rawBody),
+	}
+	tmpl.CanonicalJSON = TestsJSON(tmpl, locations, 3)
+	if tmpl.CanonicalJSON {
+		t.Fatal("expected TestsJSON to return false for query-only scan")
+	}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := Engine{Client: srv.Client(), Config: Config{
-		Locations:     []string{model.LocationJSON},
+		Locations:     locations,
 		ChunkSize:     2,
 		Trials:        2,
 		MinConfidence: 0.60,
 		Characterize:  false,
 		ValueAware:    false,
 	}}
-	results, err := e.Scan(context.Background(), tmpl, p, []string{"unused1", "unused2"})
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 0 {
-		t.Fatalf("canonical encoding mismatch caused false positive: %+v", results)
+	if len(results) != 1 || results[0].Name != "debug" {
+		t.Fatalf("expected debug finding with untouched raw JSON body, got: %+v", results)
 	}
 }
 
