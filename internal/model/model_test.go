@@ -269,6 +269,23 @@ func TestRedactParameterEvidenceRedactsSensitiveJSONKeys(t *testing.T) {
 	}
 }
 
+func TestRedactInconclusiveCandidates(t *testing.T) {
+	orig := []InconclusiveCandidate{
+		{Name: "alice@example.com", Location: LocationJSON, JSONPath: "$.users['alice@example.com']", Stage: "discovery", Reason: "json_flatten_budget_exceeded"},
+		{Name: "limit", Location: LocationJSON, JSONPath: "$.filters.limit", Stage: "value_aware", Reason: "json_flatten_budget_exceeded"},
+	}
+	got := RedactInconclusiveCandidates(orig)
+	if orig[0].Name != "alice@example.com" {
+		t.Fatal("RedactInconclusiveCandidates must not mutate original slice")
+	}
+	if got[0].Name != "[redacted]" || got[0].JSONPath != "$.users['[redacted]']" {
+		t.Fatalf("sensitive item not redacted: %+v", got[0])
+	}
+	if got[1].Name != "limit" || got[1].JSONPath != "$.filters.limit" {
+		t.Fatalf("ordinary item over-redacted: %+v", got[1])
+	}
+}
+
 func TestRequestMayChangeState(t *testing.T) {
 	safe := []RequestTemplate{
 		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{}},

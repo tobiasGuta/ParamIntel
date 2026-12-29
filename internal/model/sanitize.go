@@ -341,13 +341,16 @@ func RedactParameterEvidence(params []ParameterResult) []ParameterResult {
 }
 
 // RedactInconclusiveCandidates returns a copy of items with sensitive keys in
-// each JSONPath redacted.
+// each Name and JSONPath redacted.
 func RedactInconclusiveCandidates(items []InconclusiveCandidate) []InconclusiveCandidate {
 	if items == nil {
 		return nil
 	}
 	out := make([]InconclusiveCandidate, len(items))
 	for i, item := range items {
+		if looksLikeSensitivePathSegment(item.Name) {
+			item.Name = "[redacted]"
+		}
 		item.JSONPath = redactJSONPath(item.JSONPath)
 		out[i] = item
 	}
