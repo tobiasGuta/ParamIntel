@@ -159,6 +159,27 @@ func TestRedactURLRedactsTokenPathSegments(t *testing.T) {
 	if got != want {
 		t.Fatalf("RedactURL=%q want=%q", got, want)
 	}
+
+	// Ordinary camelCase / versioned path names must remain readable.
+	for _, seg := range []string{"oauth2Callback", "v2Endpoints", "sha256Hash", "base64Encode", "iso8601Date", "authentication_methods"} {
+		u := "https://example.test/api/" + seg
+		if got := RedactURL(u); got != u {
+			t.Fatalf("RedactURL over-redacted %q -> %q", u, got)
+		}
+	}
+	// Real high-entropy / mixed tokens and UUIDs must still be redacted.
+	for _, seg := range []string{
+		"a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+		"Xk9fQ2LmP0aZ",
+		"alice@example.com",
+		"550e8400-e29b-41d4-a716-446655440000",
+		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+	} {
+		u := "https://example.test/api/" + seg
+		if got := RedactURL(u); got != "https://example.test/api/REDACTED" {
+			t.Fatalf("RedactURL failed to redact %q -> %q", u, got)
+		}
+	}
 }
 
 func TestRedactParameterEvidence(t *testing.T) {
@@ -216,6 +237,35 @@ func TestRedactParameterEvidence(t *testing.T) {
 	vpEv := redacted[0].ValueProfile[0].Evidence
 	if vpEv[0].After != "s:[redacted]" || vpEv[1].After != "n:[redacted]" {
 		t.Fatalf("ValueProfile evidence not redacted: %+v", vpEv)
+	}
+}
+
+func TestRedactParameterEvidenceRedactsSensitiveJSONKeys(t *testing.T) {
+	const tok = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+	orig := []ParameterResult{{
+		Name:     "debug",
+		Location: LocationQuery,
+		Evidence: []Difference{
+			{Kind: "json_path_added", Path: "$.sessions." + tok, After: "s:active"},
+			{Kind: "json_value_changed", Path: "$.users['alice@example.com'].role", Before: "s:user", After: "s:admin"},
+			{Kind: "json_path_added", Path: "$.items[0].sessions." + tok + ".oauth2Callback", After: "b:true"},
+			{Kind: "json_value_changed", Path: "$.sessions.__keys", Before: "ok", After: "ok," + tok + ",oauth2Callback"},
+		},
+	}}
+
+	redacted := RedactParameterEvidence(orig)
+	ev := redacted[0].Evidence
+	if ev[0].Path != "$.sessions['[redacted]']" || ev[0].After != "s:[redacted]" {
+		t.Fatalf("ev[0]=%+v", ev[0])
+	}
+	if ev[1].Path != "$.users['[redacted]'].role" || ev[1].Before != "s:[redacted]" || ev[1].After != "s:[redacted]" {
+		t.Fatalf("ev[1]=%+v", ev[1])
+	}
+	if ev[2].Path != "$.items[0].sessions['[redacted]'].oauth2Callback" || ev[2].After != "b:true" {
+		t.Fatalf("ev[2]=%+v", ev[2])
+	}
+	if ev[3].Path != "$.sessions.__keys" || ev[3].Before != "ok" || ev[3].After != "ok,[redacted],oauth2Callback" {
+		t.Fatalf("ev[3]=%+v", ev[3])
 	}
 }
 

@@ -164,6 +164,7 @@ try {
                 Output = Join-Path $outDir "gemini-ai.json"
                 ExtraArgs = @(
                     "-ai-value-advisor",
+                    "-ai-allow-wordlist",
                     "-ai-provider", "gemini",
                     "-ai-value-budget", "4",
                     "-ai-value-candidate-budget", "1",

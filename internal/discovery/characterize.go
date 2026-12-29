@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 
 	cmp "github.com/tobiasGuta/ParamIntel/internal/compare"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -14,10 +15,16 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 		return err
 	}
 	generic, err := e.sendProbe(ctx, tmpl, p, []model.Mutation{e.mutation(candidate, model.StringValue(probeToken))})
+	var guess semantics.TypeGuess
 	if err != nil {
-		return err
+		if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
+			e.warnJSONBudgetExceeded(candidate)
+		} else {
+			return err
+		}
+	} else {
+		guess = semantics.InferFromResponse(generic.Body)
 	}
-	guess := semantics.InferFromResponse(generic.Body)
 	if guess.Name == "" {
 		guess = semantics.GuessFromName(candidate.Name)
 	}
@@ -28,6 +35,14 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 	for _, value := range semantics.ProfileValues(candidate.Name, candidate.Location) {
 		s, err := e.sendProbe(ctx, tmpl, p, []model.Mutation{e.mutation(candidate, value)})
 		if err != nil {
+			if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
+				e.warnJSONBudgetExceeded(candidate)
+				result.ValueProfile = append(result.ValueProfile, model.ValueObservation{
+					Value: value.Raw, ValueKind: value.Kind,
+					Classification: "inconclusive",
+				})
+				continue
+			}
 			return err
 		}
 		comparison := cmp.AgainstBaseline(p, s)

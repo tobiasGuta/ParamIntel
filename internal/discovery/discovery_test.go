@@ -443,3 +443,133 @@ func TestPreflightControlPreventsRequestAmplification(t *testing.T) {
 		t.Fatalf("expected 1 pre-flight probe, got %d", probes)
 	}
 }
+
+func TestOversizedProbeJSONSplitsGroupAndPreservesOtherFindings(t *testing.T) {
+	bigKey := strings.Repeat("k", 64<<10)
+	oversizedJSON := `{"` + bigKey + `":[` + strings.Repeat("1,", 499) + `1]}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("limit") {
+			_, _ = w.Write([]byte(oversizedJSON))
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			_, _ = w.Write([]byte(`{"ok":true,"debug_enabled":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL + "/api", Headers: make(http.Header)}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var warnings string
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:     []string{model.LocationQuery},
+		ChunkSize:     8,
+		Trials:        3,
+		MinConfidence: 0.60,
+		Characterize:  false,
+		ValueAware:    false,
+		Warnf:         func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"unused1", "limit", "unused2", "debug", "unused3"})
+	if err != nil {
+		t.Fatalf("oversized probe response must not abort scan: %v", err)
+	}
+	if len(results) != 1 || results[0].Name != "debug" || float64(results[0].Confidence) != 1.0 {
+		t.Fatalf("expected debug verified with 1.00 confidence, got: %+v", results)
+	}
+	if !strings.Contains(warnings, "limit") || !strings.Contains(warnings, "inconclusive") {
+		t.Fatalf("expected warning marking limit inconclusive, got: %q", warnings)
+	}
+}
+
+func TestOversizedJSONInCharacterizeAndValueAwareMarksInconclusive(t *testing.T) {
+	bigKey := strings.Repeat("k", 64<<10)
+	oversizedJSON := `{"` + bigKey + `":[` + strings.Repeat("1,", 499) + `1]}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("limit") == "10" {
+			_, _ = w.Write([]byte(oversizedJSON))
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			if r.URL.Query().Get("debug") == "false" {
+				_, _ = w.Write([]byte(oversizedJSON))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"debug_enabled":true}`))
+			return
+		}
+		if r.URL.Query().Get("format") == "json" {
+			_, _ = w.Write([]byte(`{"ok":true,"format":"json"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL + "/api", Headers: make(http.Header)}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var audits []model.RescueCandidateAudit
+	var warnings string
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:           []string{model.LocationQuery},
+		ChunkSize:           8,
+		Trials:              3,
+		MinConfidence:       0.60,
+		Characterize:        true,
+		ValueAware:          true,
+		ValueAwareBudget:    32,
+		Warnf:               func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
+		RescueAuditObserver: func(a model.RescueCandidateAudit) { audits = append(audits, a) },
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "limit", "format"})
+	if err != nil {
+		t.Fatalf("oversized characterize/rescue response must not abort scan: %v", err)
+	}
+
+	found := map[string]model.ParameterResult{}
+	for _, r := range results {
+		found[r.Name] = r
+	}
+	debugRes, ok := found["debug"]
+	if !ok {
+		t.Fatalf("expected debug finding, got: %+v", results)
+	}
+	sawInconclusiveObs := false
+	for _, obs := range debugRes.ValueProfile {
+		if obs.Value == "false" && obs.Classification == "inconclusive" {
+			sawInconclusiveObs = true
+		}
+	}
+	if !sawInconclusiveObs {
+		t.Fatalf("expected inconclusive observation for debug=false, got: %+v", debugRes.ValueProfile)
+	}
+	if _, ok := found["format"]; !ok {
+		t.Fatalf("expected format finding after limit hit budget in value-aware rescue, got: %+v", results)
+	}
+	sawInconclusiveAudit := false
+	for _, a := range audits {
+		if a.Name == "limit" && a.Outcome == "inconclusive" {
+			sawInconclusiveAudit = true
+		}
+	}
+	if !sawInconclusiveAudit {
+		t.Fatalf("expected inconclusive rescue audit for limit, got: %+v", audits)
+	}
+	if !strings.Contains(warnings, "inconclusive") {
+		t.Fatalf("expected inconclusive warning, got: %q", warnings)
+	}
+}

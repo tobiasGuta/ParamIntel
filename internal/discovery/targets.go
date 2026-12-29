@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -180,33 +181,49 @@ func groupTargets(targets []model.Candidate, chunkSize int) [][]model.Candidate 
 	return out
 }
 
-func (e Engine) narrow(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) ([]model.Candidate, error) {
+func (e Engine) narrow(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) ([]model.Candidate, []string, error) {
 	if len(group) == 1 {
-		return group, nil
+		return group, nil, nil
 	}
 	mid := len(group) / 2
 	var out []model.Candidate
+	var excluded []string
 	for _, half := range [][]model.Candidate{group[:mid], group[mid:]} {
-		ok, err := e.groupInteresting(ctx, tmpl, p, half)
+		ok, exceeded, err := e.groupInteresting(ctx, tmpl, p, half)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if exceeded {
+			if len(half) == 1 {
+				e.warnJSONBudgetExceeded(half[0])
+				excluded = append(excluded, candidateKey(half[0]))
+				continue
+			}
+			found, subExcluded, err := e.narrow(ctx, tmpl, p, half)
+			if err != nil {
+				return nil, nil, err
+			}
+			out = append(out, found...)
+			excluded = append(excluded, subExcluded...)
+			continue
 		}
 		if !ok {
 			continue
 		}
-		found, err := e.narrow(ctx, tmpl, p, half)
+		found, subExcluded, err := e.narrow(ctx, tmpl, p, half)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, found...)
+		excluded = append(excluded, subExcluded...)
 	}
-	return out, nil
+	return out, excluded, nil
 }
 
-func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) (bool, error) {
+func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) (bool, bool, error) {
 	probeToken, err := token()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	value := model.StringValue(probeToken)
 	if len(group) == 1 {
@@ -220,9 +237,12 @@ func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate
 	}
 	s, err := e.sendProbe(ctx, tmpl, p, mutations)
 	if err != nil {
-		return false, fmt.Errorf("probe group %s: %w", fmtCandidate(group[0]), err)
+		if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
+			return false, true, nil
+		}
+		return false, false, fmt.Errorf("probe group %s: %w", fmtCandidate(group[0]), err)
 	}
-	return cmp.AgainstBaseline(p, s).Meaningful, nil
+	return cmp.AgainstBaseline(p, s).Meaningful, false, nil
 }
 
 func targetLocations(targets []model.Candidate) []string {

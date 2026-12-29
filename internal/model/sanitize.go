@@ -136,24 +136,32 @@ func looksLikeSensitivePathSegment(seg string) bool {
 	if n >= 12 && redactHexSegment.MatchString(seg) {
 		return true
 	}
-	var hasUpper, hasLower, hasDigit, hasSep bool
+	var upperCount, lowerCount, digitCount, transitions int
+	prevClass := 0 // 1=lower, 2=upper, 3=digit, 0=other
 	for i := 0; i < n; i++ {
 		c := seg[i]
+		cls := 0
 		switch {
 		case c >= 'A' && c <= 'Z':
-			hasUpper = true
+			upperCount++
+			cls = 2
 		case c >= 'a' && c <= 'z':
-			hasLower = true
+			lowerCount++
+			cls = 1
 		case c >= '0' && c <= '9':
-			hasDigit = true
-		case c == '-' || c == '_' || c == '.' || c == ':':
-			hasSep = true
+			digitCount++
+			cls = 3
 		}
+		if cls != 0 && prevClass != 0 && cls != prevClass {
+			transitions++
+		}
+		prevClass = cls
 	}
-	if n >= 16 && (hasUpper || hasLower) && hasDigit {
+	if n >= 16 && (upperCount > 0 || lowerCount > 0) && digitCount >= 3 {
 		return true
 	}
-	if n >= 8 && hasUpper && hasLower && hasDigit {
+	if n >= 8 && upperCount > 0 && lowerCount > 0 && digitCount > 0 &&
+		(transitions >= 5 || (upperCount >= 2 && digitCount >= 2 && transitions >= 4)) {
 		return true
 	}
 	if n >= 12 {
@@ -161,7 +169,7 @@ func looksLikeSensitivePathSegment(seg string) bool {
 		if ent > 4.0 {
 			return true
 		}
-		if ent > 3.6 && (hasDigit || hasSep || (hasUpper && hasLower)) {
+		if ent > 3.6 && (digitCount >= 2 || (upperCount > 0 && lowerCount > 0 && transitions >= 4)) {
 			return true
 		}
 	}
@@ -189,8 +197,8 @@ func pathSegmentEntropy(s string) float64 {
 }
 
 // RedactDifferences returns a copy of diffs with raw JSON string and number
-// response values redacted while preserving difference kinds, paths, booleans,
-// nulls, and structural metadata.
+// response values and sensitive JSON keys redacted while preserving difference
+// kinds, booleans, nulls, and structural metadata.
 func RedactDifferences(diffs []Difference) []Difference {
 	if diffs == nil {
 		return nil
@@ -199,12 +207,104 @@ func RedactDifferences(diffs []Difference) []Difference {
 	for i, d := range diffs {
 		switch d.Kind {
 		case "json_value_changed", "json_path_added", "json_path_removed":
-			d.Before = redactJSONEvidenceValue(d.Before)
-			d.After = redactJSONEvidenceValue(d.After)
+			if strings.HasSuffix(d.Path, ".__keys") {
+				d.Before = redactKeyList(d.Before)
+				d.After = redactKeyList(d.After)
+			} else {
+				d.Before = redactJSONEvidenceValue(d.Before)
+				d.After = redactJSONEvidenceValue(d.After)
+			}
+			d.Path = redactJSONPath(d.Path)
 		}
 		out[i] = d
 	}
 	return out
+}
+
+func redactKeyList(v string) string {
+	if v == "" {
+		return ""
+	}
+	keys := strings.Split(v, ",")
+	for i, k := range keys {
+		if looksLikeSensitivePathSegment(k) {
+			keys[i] = "[redacted]"
+		}
+	}
+	return strings.Join(keys, ",")
+}
+
+func redactJSONPath(path string) string {
+	if !strings.HasPrefix(path, "$") {
+		return path
+	}
+	var out strings.Builder
+	out.Grow(len(path))
+	out.WriteByte('$')
+	i := 1
+	for i < len(path) {
+		switch path[i] {
+		case '.':
+			i++
+			start := i
+			for i < len(path) && path[i] != '.' && path[i] != '[' {
+				i++
+			}
+			seg := path[start:i]
+			if seg != "__keys" && seg != "__len" && looksLikeSensitivePathSegment(seg) {
+				out.WriteString("['[redacted]']")
+			} else {
+				out.WriteByte('.')
+				out.WriteString(seg)
+			}
+		case '[':
+			if i+1 < len(path) && path[i+1] == '\'' {
+				start := i
+				i += 2
+				var key strings.Builder
+				closed := false
+				for i < len(path) {
+					ch := path[i]
+					if ch == '\\' && i+1 < len(path) {
+						i++
+						key.WriteByte(path[i])
+						i++
+						continue
+					}
+					if ch == '\'' && i+1 < len(path) && path[i+1] == ']' {
+						i += 2
+						closed = true
+						break
+					}
+					key.WriteByte(ch)
+					i++
+				}
+				if closed {
+					seg := key.String()
+					if seg != "__keys" && seg != "__len" && looksLikeSensitivePathSegment(seg) {
+						out.WriteString("['[redacted]']")
+					} else {
+						out.WriteString(path[start:i])
+					}
+				} else {
+					out.WriteString(path[start:i])
+				}
+				continue
+			}
+			start := i
+			for i < len(path) && path[i] != ']' {
+				i++
+			}
+			if i < len(path) {
+				i++
+			}
+			out.WriteString(path[start:i])
+		default:
+			out.WriteByte(path[i])
+			i++
+		}
+	}
+	return out.String()
 }
 
 func redactJSONEvidenceValue(v string) string {

@@ -267,6 +267,7 @@ Then:
   -value-aware `
   -value-aware-budget 32 `
   -ai-value-advisor `
+  -ai-allow-wordlist `
   -ai-provider gemini `
   -ai-value-budget 4 `
   -ai-value-candidate-budget 1 `

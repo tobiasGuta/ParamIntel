@@ -179,13 +179,22 @@ var destructiveValueVerbs = map[string]struct{}{
 	"erase": {}, "drop": {}, "nuke": {}, "remove": {}, "revoke": {},
 	"terminate": {}, "kill": {}, "flush": {}, "shutdown": {}, "reset": {},
 	"deactivate": {}, "uninstall": {}, "unlink": {}, "expunge": {}, "shred": {},
-	"prune": {},
+	"prune": {}, "cancel": {}, "disable": {},
 }
 
 func hasDestructiveVerb(s string) bool {
 	for _, tok := range splitWordTokens(s) {
 		if _, bad := destructiveValueVerbs[tok]; bad {
 			return true
+		}
+		if strings.HasSuffix(tok, "all") && len(tok) > 3 {
+			prefix := strings.TrimSuffix(tok, "all")
+			if prefix == "clear" {
+				return true
+			}
+			if _, bad := destructiveValueVerbs[prefix]; bad {
+				return true
+			}
 		}
 	}
 	return false

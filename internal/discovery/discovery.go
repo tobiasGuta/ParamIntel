@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -95,6 +96,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 		profile.StatusStable && profile.StatusCode == cfg.ExpectedBaselineStatus {
 		e.driftBudget = &driftRecheckBudget{remaining: driftMaxRecheckRequests}
 	}
+	rescueExcluded := map[string]struct{}{}
 	if cfg.PreflightControl && len(targets) > 0 {
 		noisy := map[string]bool{}
 		for _, loc := range targetLocations(targets) {
@@ -112,6 +114,13 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 			}
 			s, err := e.sendProbe(ctx, tmpl, profile, []model.Mutation{e.mutation(control, model.StringValue(valTok))})
 			if err != nil {
+				if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
+					noisy[loc] = true
+					msg := "[!] Pre-flight control for location %s returned a JSON response exceeding the path flattening memory budget; skipping %s\n"
+					e.warnf(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
+					e.verbosef(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
+					continue
+				}
 				return nil, err
 			}
 			if compare.AgainstBaseline(profile, s).Meaningful {
@@ -150,23 +159,41 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 
 	var survivors []model.Candidate
 	for _, group := range groups {
-		interesting, err := e.groupInteresting(ctx, tmpl, profile, group)
+		interesting, exceeded, err := e.groupInteresting(ctx, tmpl, profile, group)
 		if err != nil {
 			return nil, err
+		}
+		if exceeded {
+			if len(group) == 1 {
+				e.warnJSONBudgetExceeded(group[0])
+				rescueExcluded[candidateKey(group[0])] = struct{}{}
+				continue
+			}
+			found, excluded, err := e.narrow(ctx, tmpl, profile, group)
+			if err != nil {
+				return nil, err
+			}
+			for _, key := range excluded {
+				rescueExcluded[key] = struct{}{}
+			}
+			survivors = append(survivors, found...)
+			continue
 		}
 		if !interesting {
 			continue
 		}
-		found, err := e.narrow(ctx, tmpl, profile, group)
+		found, excluded, err := e.narrow(ctx, tmpl, profile, group)
 		if err != nil {
 			return nil, err
+		}
+		for _, key := range excluded {
+			rescueExcluded[key] = struct{}{}
 		}
 		survivors = append(survivors, found...)
 	}
 
 	genericAttempted := map[string]struct{}{}
 	accepted := map[string]struct{}{}
-	rescueExcluded := map[string]struct{}{}
 	results := make([]model.ParameterResult, 0)
 	for _, candidate := range survivors {
 		key := candidateKey(candidate)
@@ -176,6 +203,11 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 		genericAttempted[key] = struct{}{}
 		r, err := e.verify(ctx, tmpl, profile, candidate, cfg.Trials)
 		if err != nil {
+			if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
+				e.warnJSONBudgetExceeded(candidate)
+				rescueExcluded[key] = struct{}{}
+				continue
+			}
 			return nil, err
 		}
 		if float64(r.Confidence) < cfg.MinConfidence {
@@ -284,12 +316,18 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 			aiQueried := false
 			aiValueCount := 0
 
+			inconclusive := false
 			r, value, ok, err := e.semanticRescueValuesBudgeted(ctx, tmpl, profile, candidate, deterministicValues, cfg.Trials, cfg.MinConfidence, budget)
 			if err != nil {
-				return nil, err
+				if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
+					e.warnJSONBudgetExceeded(candidate)
+					inconclusive = true
+				} else {
+					return nil, err
+				}
 			}
 			discoveryMode := "value_aware"
-			if !ok && cfg.SemanticValueAdvisor != nil && !budget.exhausted {
+			if !ok && !inconclusive && cfg.SemanticValueAdvisor != nil && !budget.exhausted {
 				advice, err := cfg.SemanticValueAdvisor(ctx, candidate, deterministicValues)
 				if err != nil {
 					return nil, err
@@ -299,14 +337,21 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 				if len(advice.Values) > 0 {
 					r, value, ok, err = e.semanticRescueValuesBudgeted(ctx, tmpl, profile, candidate, advice.Values, cfg.Trials, cfg.MinConfidence, budget)
 					if err != nil {
-						return nil, err
+						if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
+							e.warnJSONBudgetExceeded(candidate)
+							inconclusive = true
+						} else {
+							return nil, err
+						}
 					}
 					discoveryMode = "ai_value_aware"
 				}
 			}
 
 			outcome := "miss"
-			if ok {
+			if inconclusive {
+				outcome = "inconclusive"
+			} else if ok {
 				outcome = "verified"
 			} else if budget.verificationFloorHit {
 				outcome = "verification_budget_insufficient"
@@ -435,6 +480,12 @@ func (e Engine) verbosef(format string, args ...any) {
 		return
 	}
 	e.Config.Logf(format, args...)
+}
+
+func (e Engine) warnJSONBudgetExceeded(candidate model.Candidate) {
+	msg := "[!] Probe for %s returned a JSON response exceeding the path flattening memory budget; marking candidate inconclusive\n"
+	e.warnf(msg, fmtCandidate(candidate))
+	e.verbosef(msg, fmtCandidate(candidate))
 }
 
 func (e Engine) warnf(format string, args ...any) {

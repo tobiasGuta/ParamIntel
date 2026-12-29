@@ -145,8 +145,8 @@ func TestGenerateValuesRejectsUnsafeCandidateBeforeProviderCall(t *testing.T) {
 
 func TestSemanticStringRejectsDestructiveVerbs(t *testing.T) {
 	input := ValueInput{Candidate: ValueCandidate{Name: "action", Location: model.LocationQuery}}
-	bad := []string{"delete_all", "deleteAll", "purge", "wipe", "destroy", "truncate", "drop_table", "revoke", "reset_all", "DELETEAll", "forceDELETE"}
-	good := []string{"internal", "deleted", "archived", "public", "format"}
+	bad := []string{"delete_all", "deleteAll", "purge", "wipe", "destroy", "truncate", "drop_table", "revoke", "reset_all", "DELETEAll", "forceDELETE", "deleteall", "clearall", "cancel", "disable"}
+	good := []string{"internal", "deleted", "disabled", "canceled", "cancelled", "archived", "public", "format"}
 
 	var suggestions []ValueSuggestion
 	for _, v := range bad {
