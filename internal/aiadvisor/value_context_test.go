@@ -48,3 +48,12 @@ func TestBuildSemanticValueHintsExcludesSensitiveKeysAndTokenValues(t *testing.T
 		t.Fatalf("hints=%v want=%v", got, want)
 	}
 }
+
+func TestBuildSemanticValueHintsExcludesDestructiveVerbs(t *testing.T) {
+	raw := []byte(`{"available_modes":["internal","delete_all","purge","public"]}`)
+	got := BuildSemanticValueHints(raw, ValueCandidate{Name: "mode", Location: "query"}, 12)
+	want := []string{"internal", "public"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("hints=%v want=%v", got, want)
+	}
+}

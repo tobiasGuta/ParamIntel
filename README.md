@@ -382,7 +382,7 @@ body_changed
 body_length
 ```
 
-For JSON responses, stable JSON path semantics remain authoritative. Header evidence records eligible header names rather than raw custom-header values.
+For JSON responses, stable JSON path semantics remain authoritative. Header evidence records eligible header names rather than raw custom-header values. By default, JSON string and number values in report evidence (`evidence` and `value_profile[].evidence`) are redacted (`s:[redacted]`, `n:[redacted]`); pass `-include-values` to opt in to raw values. Token- and email-like URL path segments are also redacted in `target`.
 
 ## Deterministic context intelligence
 
@@ -446,7 +446,7 @@ For Gemini:
   -verbose
 ```
 
-The value advisor receives sanitized application structure, candidate metadata, deterministic values already covered locally, and only bounded locally filtered enum-like semantic hints from relevant response fields. Arbitrary primitive response values and raw response text are not exposed to the provider.
+The value advisor receives sanitized application structure, candidate metadata, deterministic values already covered locally, and only bounded locally filtered enum-like semantic hints from relevant response fields. Arbitrary primitive response values and raw response text are not exposed to the provider. Candidate names and JSON parents are validated before querying the provider, and names that come only from `-wordlist` are excluded unless `-ai-allow-wordlist` is passed. Destructive action verbs are blocked from both semantic hints and admitted AI values.
 
 AI candidate-query budget is scheduled using local structural relevance so scarce model calls are spent on candidates supported by the observed application shape before unrelated generic candidates.
 
@@ -618,7 +618,7 @@ For JSON parameters, boolean and integer probes are sent as actual JSON types.
 
 GET, HEAD, and OPTIONS can run normally.
 
-POST, PUT, PATCH, DELETE, and other methods require explicit acknowledgement because ParamIntel can replay the supplied request many times:
+POST, PUT, PATCH, DELETE, and other methods—as well as requests carrying method-override headers (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`) or `_method` query/form parameters with a state-changing verb—require explicit acknowledgement because ParamIntel can replay the supplied request many times:
 
 ```text
 -allow-state-changing

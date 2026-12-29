@@ -84,7 +84,7 @@ func walkSemanticHints(v any, key string, candidateTokens map[string]struct{}, s
 				continue
 			}
 			s = strings.TrimSpace(s)
-			if !safeEnumHintValue.MatchString(s) || looksLikeTokenOrIdentifier(s) {
+			if !safeEnumHintValue.MatchString(s) || looksLikeTokenOrIdentifier(s) || hasDestructiveVerb(s) {
 				continue
 			}
 			k := strings.ToLower(s)

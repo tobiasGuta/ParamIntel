@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -144,5 +145,110 @@ func TestRedactURLAndError(t *testing.T) {
 	redactedErr := RedactURLError(uerr)
 	if strings.Contains(redactedErr.Error(), "SECRET") {
 		t.Fatalf("RedactURLError leaked secret: %v", redactedErr)
+	}
+}
+
+func TestRedactURLRedactsTokenPathSegments(t *testing.T) {
+	got := RedactURL("https://example.test/v1/items/123/reset/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4/users/alice@example.com")
+	for _, secret := range []string{"a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", "alice@example.com"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("RedactURL leaked %q in %q", secret, got)
+		}
+	}
+	want := "https://example.test/v1/items/123/reset/REDACTED/users/REDACTED"
+	if got != want {
+		t.Fatalf("RedactURL=%q want=%q", got, want)
+	}
+}
+
+func TestRedactParameterEvidence(t *testing.T) {
+	orig := []ParameterResult{{
+		Name:     "debug",
+		Location: LocationQuery,
+		Evidence: []Difference{
+			{Kind: "json_value_changed", Path: "$.token", Before: "s:old", After: "s:tok_secret"},
+			{Kind: "json_path_added", Path: "$.secret_num", After: "n:987654321012"},
+			{Kind: "json_path_removed", Path: "$.removed", Before: "s:gone"},
+			{Kind: "json_value_changed", Path: "$.flag", Before: "b:false", After: "b:true"},
+			{Kind: "json_path_added", Path: "$.empty", After: "null"},
+			{Kind: "json_value_changed", Path: "$.items.__len", Before: "1", After: "2"},
+			{Kind: "status", Before: "200", After: "403"},
+			{Kind: "content_type", Before: "text/plain", After: "application/json"},
+		},
+		ValueProfile: []ValueObservation{{
+			Value:          "true",
+			ValueKind:      "string",
+			Status:         200,
+			Classification: "behavioral_change",
+			Evidence: []Difference{
+				{Kind: "json_path_added", Path: "$.profile_token", After: "s:prof_secret"},
+				{Kind: "json_path_added", Path: "$.profile_num", After: "n:42"},
+			},
+		}},
+	}}
+
+	redacted := RedactParameterEvidence(orig)
+	if orig[0].Evidence[0].After != "s:tok_secret" {
+		t.Fatal("RedactParameterEvidence must not mutate original slice")
+	}
+	ev := redacted[0].Evidence
+	if ev[0].Before != "s:[redacted]" || ev[0].After != "s:[redacted]" || ev[0].Path != "$.token" {
+		t.Fatalf("unexpected ev[0]=%+v", ev[0])
+	}
+	if ev[1].After != "n:[redacted]" || ev[1].Kind != "json_path_added" {
+		t.Fatalf("unexpected ev[1]=%+v", ev[1])
+	}
+	if ev[2].Before != "s:[redacted]" {
+		t.Fatalf("unexpected ev[2]=%+v", ev[2])
+	}
+	if ev[3].Before != "b:false" || ev[3].After != "b:true" {
+		t.Fatalf("boolean should be preserved: %+v", ev[3])
+	}
+	if ev[4].After != "null" {
+		t.Fatalf("null should be preserved: %+v", ev[4])
+	}
+	if ev[5].Before != "1" || ev[5].After != "2" {
+		t.Fatalf("array length should be preserved: %+v", ev[5])
+	}
+	if ev[6].Before != "200" || ev[6].After != "403" || ev[7].After != "application/json" {
+		t.Fatalf("non-JSON evidence should be preserved: %+v %+v", ev[6], ev[7])
+	}
+	vpEv := redacted[0].ValueProfile[0].Evidence
+	if vpEv[0].After != "s:[redacted]" || vpEv[1].After != "n:[redacted]" {
+		t.Fatalf("ValueProfile evidence not redacted: %+v", vpEv)
+	}
+}
+
+func TestRequestMayChangeState(t *testing.T) {
+	safe := []RequestTemplate{
+		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{}},
+		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{"X-HTTP-Method-Override": []string{"GET"}}},
+		{Method: http.MethodHead, URL: "https://example.test/x", Headers: http.Header{}},
+		{Method: http.MethodOptions, URL: "https://example.test/x", Headers: http.Header{}},
+	}
+	for _, tmpl := range safe {
+		if unsafe, reason := RequestMayChangeState(tmpl); unsafe {
+			t.Fatalf("expected safe for %+v, got unsafe (%s)", tmpl, reason)
+		}
+	}
+
+	unsafeCases := []RequestTemplate{
+		{Method: http.MethodPost, URL: "https://example.test/x", Headers: http.Header{}},
+		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{"X-HTTP-Method-Override": []string{"DELETE"}}},
+		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{"X-HTTP-Method": []string{"POST"}}},
+		{Method: http.MethodGet, URL: "https://example.test/x", Headers: http.Header{"X-Method-Override": []string{"PATCH"}}},
+		{Method: http.MethodGet, URL: "https://example.test/x?_method=DELETE", Headers: http.Header{}},
+		{Method: http.MethodGet, URL: "https://example.test/x?bad=%zz&_method=DELETE", Headers: http.Header{}},
+		{
+			Method:  http.MethodGet,
+			URL:     "https://example.test/x",
+			Headers: http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}},
+			Body:    []byte("_method=PUT&a=1"),
+		},
+	}
+	for _, tmpl := range unsafeCases {
+		if unsafe, _ := RequestMayChangeState(tmpl); !unsafe {
+			t.Fatalf("expected unsafe for %+v", tmpl)
+		}
 	}
 }

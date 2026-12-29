@@ -95,6 +95,24 @@ func safeStructKey(key string) bool {
 	return keyPattern.MatchString(key) && !looksLikeTokenOrIdentifier(key)
 }
 
+// SafeForProvider reports whether a candidate name and optional JSON parent
+// path satisfy the same structural key policy applied by BuildInput.
+func SafeForProvider(name, parent string) bool {
+	if !safeStructKey(name) {
+		return false
+	}
+	segs, err := model.ParseJSONPath(parent)
+	if err != nil {
+		return false
+	}
+	for _, s := range segs {
+		if !safeStructKey(s) {
+			return false
+		}
+	}
+	return true
+}
+
 func sanitizedJSONParents(obj map[string]any, maxDepth int) []string {
 	if obj == nil {
 		return nil

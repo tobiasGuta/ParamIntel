@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -103,5 +104,60 @@ func TestAIAdvisorSummaryMatchesJSONParent(t *testing.T) {
 	}})
 	if summary.VerifiedCandidates != 0 {
 		t.Fatalf("wrong JSON placement matched: %+v", summary)
+	}
+}
+
+type recordingValueProvider struct {
+	called []aiadvisor.ValueCandidate
+}
+
+func (r *recordingValueProvider) Name() string  { return "recording" }
+func (r *recordingValueProvider) Model() string { return "fake" }
+func (r *recordingValueProvider) Suggest(context.Context, aiadvisor.Input, int) ([]aiadvisor.Suggestion, error) {
+	return nil, nil
+}
+func (r *recordingValueProvider) SuggestValues(_ context.Context, input aiadvisor.ValueInput, _ int) ([]aiadvisor.ValueSuggestion, error) {
+	r.called = append(r.called, input.Candidate)
+	return []aiadvisor.ValueSuggestion{{Value: "internal", Kind: "string", Reason: "test", Priority: 90}}, nil
+}
+
+func TestSemanticValueAdvisorSkipsUnsafeAndPrivateWordlistCandidates(t *testing.T) {
+	provider := &recordingValueProvider{}
+	summary := &model.AIValueAdvisorSummary{}
+	builtins := []string{"status"}
+	advisor := buildSemanticValueAdvisor(provider, aiadvisor.Input{}, nil, 4, 2, false, false, summary, builtins)
+
+	cases := []model.Candidate{
+		{Name: "alice@example.com", Location: model.LocationQuery, Sources: []model.CandidateSource{{Source: "context"}}},
+		{Name: "role", Location: model.LocationJSON, JSONParent: "$.users['alice@example.com']", Sources: []model.CandidateSource{{Source: "context"}}},
+		{Name: "custom_secret_param", Location: model.LocationQuery}, // private wordlist-only
+		{Name: "status", Location: model.LocationQuery},              // built-in
+		{Name: "visibility", Location: model.LocationQuery, Sources: []model.CandidateSource{{Source: "context"}}},
+	}
+	for _, c := range cases {
+		if _, err := advisor(context.Background(), c, nil); err != nil {
+			t.Fatalf("advisor(%+v) err=%v", c, err)
+		}
+	}
+	if len(provider.called) != 2 || provider.called[0].Name != "status" || provider.called[1].Name != "visibility" {
+		t.Fatalf("unexpected provider calls: %+v", provider.called)
+	}
+	if summary.CandidateQueries != 2 {
+		t.Fatalf("summary.CandidateQueries=%d want=2", summary.CandidateQueries)
+	}
+
+	// With allowWordlist=true, safe wordlist-only names are queried, but unsafe names remain blocked.
+	allowProvider := &recordingValueProvider{}
+	allowAdvisor := buildSemanticValueAdvisor(allowProvider, aiadvisor.Input{}, nil, 4, 4, true, false, nil, builtins)
+	for _, c := range []model.Candidate{
+		{Name: "alice@example.com", Location: model.LocationQuery},
+		{Name: "custom_secret_param", Location: model.LocationQuery},
+	} {
+		if _, err := allowAdvisor(context.Background(), c, nil); err != nil {
+			t.Fatalf("allowAdvisor(%+v) err=%v", c, err)
+		}
+	}
+	if len(allowProvider.called) != 1 || allowProvider.called[0].Name != "custom_secret_param" {
+		t.Fatalf("unexpected allowWordlist calls: %+v", allowProvider.called)
 	}
 }

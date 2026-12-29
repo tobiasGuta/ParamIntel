@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -15,8 +16,39 @@ import (
 	"github.com/tobiasGuta/ParamIntel/internal/responsefeatures"
 )
 
+const DefaultMaxJSONFlattenBytes = 16 << 20
+
+var ErrJSONFlattenBudgetExceeded = errors.New("JSON response exceeded path flattening memory budget")
+
+type flattener struct {
+	out    map[string]string
+	budget int
+}
+
+func (f *flattener) put(path, value string) bool {
+	cost := len(path) + len(value)
+	if cost > f.budget {
+		return false
+	}
+	f.budget -= cost
+	f.out[path] = value
+	return true
+}
+
 func Snapshot(status int, headers map[string][]string, body []byte) model.Snapshot {
-	paths, ok := flattenJSON(body)
+	snap, _ := SnapshotWithBudget(status, headers, body, DefaultMaxJSONFlattenBytes)
+	return snap
+}
+
+func SnapshotChecked(status int, headers map[string][]string, body []byte) (model.Snapshot, error) {
+	return SnapshotWithBudget(status, headers, body, DefaultMaxJSONFlattenBytes)
+}
+
+func SnapshotWithBudget(status int, headers map[string][]string, body []byte, maxFlattenBytes int) (model.Snapshot, error) {
+	paths, ok, err := flattenJSONWithBudget(body, maxFlattenBytes)
+	if err != nil {
+		return model.Snapshot{}, err
+	}
 	return model.Snapshot{
 		StatusCode: status,
 		Headers:    headers,
@@ -24,7 +56,7 @@ func Snapshot(status int, headers map[string][]string, body []byte) model.Snapsh
 		JSONPaths:  paths,
 		IsJSON:     ok,
 		Features:   responsefeatures.Extract(headers, body),
-	}
+	}, nil
 }
 
 func BuildBaseline(samples []model.Snapshot) model.BaselineProfile {
@@ -271,24 +303,32 @@ func outsideMetricRange(value, minValue, maxValue, minimumTolerance int) bool {
 	return value < minValue-tolerance || value > maxValue+tolerance
 }
 
-func flattenJSON(body []byte) (map[string]string, bool) {
+func flattenJSONWithBudget(body []byte, budget int) (map[string]string, bool, error) {
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(&v); err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	// Match json.Unmarshal's single-value contract: trailing whitespace is fine,
 	// but a second JSON value must not be silently accepted.
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return nil, false
+		return nil, false, nil
 	}
-	out := map[string]string{}
-	walkJSON("$", v, out)
-	return out, true
+	if budget <= 0 {
+		budget = DefaultMaxJSONFlattenBytes
+	}
+	f := &flattener{
+		out:    map[string]string{},
+		budget: budget,
+	}
+	if !walkJSON("$", v, f) {
+		return nil, false, ErrJSONFlattenBudgetExceeded
+	}
+	return f.out, true, nil
 }
 
-func walkJSON(path string, v any, out map[string]string) {
+func walkJSON(path string, v any, f *flattener) bool {
 	switch x := v.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(x))
@@ -296,31 +336,50 @@ func walkJSON(path string, v any, out map[string]string) {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		out[path+".__keys"] = stringsJoin(keys, ",")
+		if len(path)+len(".__keys") > f.budget {
+			return false
+		}
+		if !f.put(path+".__keys", stringsJoin(keys, ",")) {
+			return false
+		}
 		for _, k := range keys {
+			if len(path)+len(k) > f.budget {
+				return false
+			}
 			var childPath string
 			if k == "__keys" || k == "__len" {
 				childPath = path + "['" + k + "']"
 			} else {
 				childPath = model.JoinJSONPath(path, k)
 			}
-			walkJSON(childPath, x[k], out)
+			if !walkJSON(childPath, x[k], f) {
+				return false
+			}
 		}
+		return true
 	case []any:
-		out[path+".__len"] = strconv.Itoa(len(x))
-		for i, item := range x {
-			walkJSON(fmt.Sprintf("%s[%d]", path, i), item, out)
+		if !f.put(path+".__len", strconv.Itoa(len(x))) {
+			return false
 		}
+		for i, item := range x {
+			if len(path)+2 > f.budget {
+				return false
+			}
+			if !walkJSON(fmt.Sprintf("%s[%d]", path, i), item, f) {
+				return false
+			}
+		}
+		return true
 	case nil:
-		out[path] = "null"
+		return f.put(path, "null")
 	case string:
-		out[path] = "s:" + x
+		return f.put(path, "s:"+x)
 	case bool:
-		out[path] = "b:" + strconv.FormatBool(x)
+		return f.put(path, "b:"+strconv.FormatBool(x))
 	case json.Number:
-		out[path] = "n:" + normalizeJSONNumber(x)
+		return f.put(path, "n:"+normalizeJSONNumber(x))
 	default:
-		out[path] = fmt.Sprintf("%v", x)
+		return f.put(path, fmt.Sprintf("%v", x))
 	}
 }
 

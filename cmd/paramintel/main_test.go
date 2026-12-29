@@ -245,3 +245,97 @@ func TestCLIReportRedactsTargetQueryAndCountsRequests(t *testing.T) {
 		t.Fatalf("expected RequestsTotal >= 4, got %d", report.RequestsTotal)
 	}
 }
+
+func TestCLIReportRedactsResponseValuesByDefaultAndAllowsOptIn(t *testing.T) {
+	const fakeToken = "tok_live_9f8e7d6c5b4a3210"
+	const fakeNum = "987654"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("debug") {
+			_, _ = w.Write([]byte(`{"ok":true,"token":"` + fakeToken + `","secret_num":` + fakeNum + `}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	requestPath := filepath.Join(tmp, "request.txt")
+	raw := "GET /api/items HTTP/1.1\r\nHost: " + target.Host + "\r\n\r\n"
+	if err := os.WriteFile(requestPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default run: values must be redacted.
+	defaultOut := filepath.Join(tmp, "default.json")
+	cmd := exec.Command("go", "run", ".",
+		"-request", requestPath,
+		"-scheme", "http",
+		"-locations", "query",
+		"-baseline", "3",
+		"-trials", "2",
+		"-characterize=true",
+		"-value-aware=false",
+		"-output", defaultOut,
+	)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("default CLI failed: %v\n%s", err, combined)
+	}
+	defaultBytes, err := os.ReadFile(defaultOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultText := string(defaultBytes)
+	if strings.Contains(defaultText, fakeToken) || strings.Contains(defaultText, fakeNum) {
+		t.Fatalf("default report leaked raw response values:\n%s", defaultText)
+	}
+	if !strings.Contains(defaultText, "s:[redacted]") || !strings.Contains(defaultText, "n:[redacted]") {
+		t.Fatalf("expected redacted markers in default report:\n%s", defaultText)
+	}
+
+	// Opt-in run with -include-values: raw values included.
+	optInOut := filepath.Join(tmp, "optin.json")
+	cmd = exec.Command("go", "run", ".",
+		"-request", requestPath,
+		"-scheme", "http",
+		"-locations", "query",
+		"-baseline", "3",
+		"-trials", "2",
+		"-characterize=true",
+		"-value-aware=false",
+		"-include-values",
+		"-output", optInOut,
+	)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("opt-in CLI failed: %v\n%s", err, combined)
+	}
+	optInBytes, err := os.ReadFile(optInOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	optInText := string(optInBytes)
+	if !strings.Contains(optInText, fakeToken) || !strings.Contains(optInText, fakeNum) {
+		t.Fatalf("expected raw response values with -include-values:\n%s", optInText)
+	}
+}
+
+func TestCLIRejectsMethodOverrideHeaderWithoutOptIn(t *testing.T) {
+	tmp := t.TempDir()
+	requestPath := filepath.Join(tmp, "override.txt")
+	raw := "GET /api/items HTTP/1.1\r\nHost: 127.0.0.1:1\r\nX-HTTP-Method-Override: DELETE\r\n\r\n"
+	if err := os.WriteFile(requestPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", ".", "-request", requestPath, "-scheme", "http")
+	combined, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected CLI to reject method override header, output:\n%s", combined)
+	}
+	if !strings.Contains(string(combined), "X-HTTP-Method-Override=DELETE") || !strings.Contains(string(combined), "-allow-state-changing") {
+		t.Fatalf("unexpected error output:\n%s", combined)
+	}
+}

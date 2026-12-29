@@ -3,10 +3,18 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+)
+
+var (
+	redactUUIDSegment = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	redactHexSegment  = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 )
 
 // HasControlRune reports whether s contains ASCII C0, DEL, or C1 control
@@ -82,8 +90,9 @@ func ExtractRawQueryKeys(rawQuery string) []string {
 	return out
 }
 
-// RedactURL removes userinfo, query parameter values, and fragments from a URL
-// while preserving scheme, host, path, and sorted query parameter names.
+// RedactURL removes userinfo, query parameter values, fragments, and
+// token/email-like path segments from a URL while preserving scheme, host,
+// ordinary path segments, and sorted query parameter names.
 func RedactURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -91,6 +100,23 @@ func RedactURL(rawURL string) string {
 	}
 	u.User = nil
 	u.Fragment = ""
+	if u.Path != "" {
+		segments := strings.Split(u.Path, "/")
+		redacted := false
+		for i, seg := range segments {
+			if seg == "" {
+				continue
+			}
+			if looksLikeSensitivePathSegment(seg) {
+				segments[i] = "REDACTED"
+				redacted = true
+			}
+		}
+		if redacted {
+			u.Path = strings.Join(segments, "/")
+			u.RawPath = ""
+		}
+	}
 	if u.RawQuery != "" {
 		keys := ExtractRawQueryKeys(u.RawQuery)
 		encoded := make([]string, 0, len(keys))
@@ -100,6 +126,199 @@ func RedactURL(rawURL string) string {
 		u.RawQuery = strings.Join(encoded, "&")
 	}
 	return u.String()
+}
+
+func looksLikeSensitivePathSegment(seg string) bool {
+	if strings.Contains(seg, "@") || redactUUIDSegment.MatchString(seg) {
+		return true
+	}
+	n := len(seg)
+	if n >= 12 && redactHexSegment.MatchString(seg) {
+		return true
+	}
+	var hasUpper, hasLower, hasDigit, hasSep bool
+	for i := 0; i < n; i++ {
+		c := seg[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == '-' || c == '_' || c == '.' || c == ':':
+			hasSep = true
+		}
+	}
+	if n >= 16 && (hasUpper || hasLower) && hasDigit {
+		return true
+	}
+	if n >= 8 && hasUpper && hasLower && hasDigit {
+		return true
+	}
+	if n >= 12 {
+		ent := pathSegmentEntropy(seg)
+		if ent > 4.0 {
+			return true
+		}
+		if ent > 3.6 && (hasDigit || hasSep || (hasUpper && hasLower)) {
+			return true
+		}
+	}
+	return false
+}
+
+func pathSegmentEntropy(s string) float64 {
+	if len(s) == 0 {
+		return 0
+	}
+	var counts [256]int
+	for i := 0; i < len(s); i++ {
+		counts[s[i]]++
+	}
+	inv := 1.0 / float64(len(s))
+	var ent float64
+	for _, count := range counts {
+		if count == 0 {
+			continue
+		}
+		p := float64(count) * inv
+		ent -= p * math.Log2(p)
+	}
+	return ent
+}
+
+// RedactDifferences returns a copy of diffs with raw JSON string and number
+// response values redacted while preserving difference kinds, paths, booleans,
+// nulls, and structural metadata.
+func RedactDifferences(diffs []Difference) []Difference {
+	if diffs == nil {
+		return nil
+	}
+	out := make([]Difference, len(diffs))
+	for i, d := range diffs {
+		switch d.Kind {
+		case "json_value_changed", "json_path_added", "json_path_removed":
+			d.Before = redactJSONEvidenceValue(d.Before)
+			d.After = redactJSONEvidenceValue(d.After)
+		}
+		out[i] = d
+	}
+	return out
+}
+
+func redactJSONEvidenceValue(v string) string {
+	switch {
+	case strings.HasPrefix(v, "s:"):
+		return "s:[redacted]"
+	case strings.HasPrefix(v, "n:"):
+		return "n:[redacted]"
+	default:
+		return v
+	}
+}
+
+// RedactParameterEvidence returns a deep copy of params with raw JSON string
+// and number values redacted in both Evidence and ValueProfile[].Evidence.
+func RedactParameterEvidence(params []ParameterResult) []ParameterResult {
+	if params == nil {
+		return nil
+	}
+	out := make([]ParameterResult, len(params))
+	for i, p := range params {
+		p.Evidence = RedactDifferences(p.Evidence)
+		if p.ValueProfile != nil {
+			vp := make([]ValueObservation, len(p.ValueProfile))
+			for j, obs := range p.ValueProfile {
+				obs.Evidence = RedactDifferences(obs.Evidence)
+				vp[j] = obs
+			}
+			p.ValueProfile = vp
+		}
+		out[i] = p
+	}
+	return out
+}
+
+// MethodMayChangeState reports whether an HTTP method is treated as
+// potentially state-changing.
+func MethodMayChangeState(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	default:
+		return true
+	}
+}
+
+var methodOverrideHeaders = map[string]string{
+	"x-http-method-override": "X-HTTP-Method-Override",
+	"x-http-method":          "X-HTTP-Method",
+	"x-method-override":      "X-Method-Override",
+}
+
+// RequestMayChangeState checks the request method, common method-override
+// headers, and _method query/form parameters for potentially state-changing
+// verbs.
+func RequestMayChangeState(tmpl RequestTemplate) (bool, string) {
+	if MethodMayChangeState(tmpl.Method) {
+		return true, "request method " + strings.ToUpper(strings.TrimSpace(tmpl.Method))
+	}
+	for header, values := range tmpl.Headers {
+		label, ok := methodOverrideHeaders[strings.ToLower(header)]
+		if !ok {
+			continue
+		}
+		for _, raw := range values {
+			for _, part := range strings.Split(raw, ",") {
+				tok := strings.TrimSpace(part)
+				if tok != "" && MethodMayChangeState(tok) {
+					return true, fmt.Sprintf("header %s=%s", label, strings.ToUpper(tok))
+				}
+			}
+		}
+	}
+	if u, err := url.Parse(tmpl.URL); err == nil && u.RawQuery != "" {
+		if m, ok := findMethodParam(u.RawQuery); ok {
+			return true, fmt.Sprintf("query parameter _method=%s", m)
+		}
+	}
+	ct := strings.ToLower(tmpl.Headers.Get("Content-Type"))
+	if strings.HasPrefix(ct, "application/x-www-form-urlencoded") && len(tmpl.Body) > 0 {
+		if m, ok := findMethodParam(string(tmpl.Body)); ok {
+			return true, fmt.Sprintf("form parameter _method=%s", m)
+		}
+	}
+	return false, ""
+}
+
+func findMethodParam(raw string) (string, bool) {
+	for _, part := range strings.Split(raw, "&") {
+		if part == "" {
+			continue
+		}
+		eq := strings.IndexByte(part, '=')
+		if eq < 0 {
+			continue
+		}
+		rawKey, rawVal := part[:eq], part[eq+1:]
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			key = rawKey
+		}
+		if !strings.EqualFold(key, "_method") {
+			continue
+		}
+		val, err := url.QueryUnescape(rawVal)
+		if err != nil {
+			val = rawVal
+		}
+		val = strings.TrimSpace(val)
+		if val != "" && MethodMayChangeState(val) {
+			return strings.ToUpper(val), true
+		}
+	}
+	return "", false
 }
 
 // RedactURLError redacts any URL embedded in a *url.Error so query secrets do

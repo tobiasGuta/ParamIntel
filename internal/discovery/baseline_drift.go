@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/tobiasGuta/ParamIntel/internal/baseline"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -68,11 +67,10 @@ func (e Engine) sendProbe(
 		ProbeStatus:    s.StatusCode,
 	}
 
-	// Automatically replaying unmodified POST/PUT/PATCH/DELETE can generate
-	// additional side effects. Fail closed instead of sending hidden requests.
-	switch strings.ToUpper(strings.TrimSpace(tmpl.Method)) {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-	default:
+	// Automatically replaying unmodified POST/PUT/PATCH/DELETE (or method-override
+	// requests) can generate additional side effects. Fail closed instead of
+	// sending hidden requests.
+	if unsafe, _ := model.RequestMayChangeState(tmpl); unsafe {
 		evidence.Reason = "unsafe_to_recheck"
 		return model.Snapshot{}, evidence
 	}

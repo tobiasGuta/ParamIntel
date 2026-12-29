@@ -1,6 +1,9 @@
 package httpraw
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseRelativeRawRequest(t *testing.T) {
 	raw := []byte("GET /api/users?existing=1 HTTP/1.1\r\nHost: example.test\r\nAuthorization: Bearer abc\r\n\r\n")
@@ -61,5 +64,35 @@ func TestParseTrimsEditorTrailingNewlineOnlyWhenOutsideContentLength(t *testing.
 	}
 	if string(r.Body) != "a=1\n" {
 		t.Fatalf("body=%q want=a=1\\n", r.Body)
+	}
+}
+
+func TestParseRejectsRelativeTargetHostHijack(t *testing.T) {
+	cases := []string{
+		"GET @other.example/x HTTP/1.1\r\nHost: good.example\r\n\r\n",
+		"GET .other.example/x HTTP/1.1\r\nHost: good.example\r\n\r\n",
+		"GET :8080/x HTTP/1.1\r\nHost: good.example\r\n\r\n",
+		"GET foo/bar HTTP/1.1\r\nHost: good.example\r\n\r\n",
+		"GET /x HTTP/1.1\r\nHost: good.example@evil.example\r\n\r\n",
+		"GET file:///etc/passwd HTTP/1.1\r\nHost: good.example\r\n\r\n",
+	}
+	for _, raw := range cases {
+		if r, err := Parse([]byte(raw), "https"); err == nil {
+			t.Fatalf("expected rejection for %q, got URL=%q", raw, r.URL)
+		}
+	}
+}
+
+func TestParseMalformedHeaderErrorOmitsHeaderContent(t *testing.T) {
+	raw := "GET /api HTTP/1.1\r\nHost: example.test\r\nsession=SUPERSECRETCOOKIE\r\n\r\n"
+	_, err := Parse([]byte(raw), "https")
+	if err == nil {
+		t.Fatal("expected malformed header error")
+	}
+	if !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("expected line number in error, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "SUPERSECRETCOOKIE") {
+		t.Fatalf("malformed header error leaked header content: %v", err)
 	}
 }

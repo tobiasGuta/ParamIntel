@@ -2,6 +2,7 @@ package aiadvisor
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -93,5 +94,78 @@ func TestSemanticStringAllowlistRejectsPayloadSyntax(t *testing.T) {
 	}
 	if audit[0].RejectionReason != "unsafe_string" || audit[1].RejectionReason != "unsafe_string" {
 		t.Fatalf("audit=%+v", audit)
+	}
+}
+
+type failIfCalledValueProvider struct{ t *testing.T }
+
+func (failIfCalledValueProvider) Name() string  { return "fail-if-called" }
+func (failIfCalledValueProvider) Model() string { return "fake" }
+func (failIfCalledValueProvider) Suggest(context.Context, Input, int) ([]Suggestion, error) {
+	return nil, nil
+}
+func (p failIfCalledValueProvider) SuggestValues(_ context.Context, input ValueInput, _ int) ([]ValueSuggestion, error) {
+	p.t.Fatalf("SuggestValues must not be called for unsafe candidate: %+v", input.Candidate)
+	return nil, nil
+}
+
+func TestSafeForProvider(t *testing.T) {
+	if !SafeForProvider("visibility", "$") {
+		t.Fatal("expected safe root candidate")
+	}
+	if !SafeForProvider("include_deleted", "$.filters.options") {
+		t.Fatal("expected safe nested candidate")
+	}
+	for _, tc := range []struct {
+		name, parent string
+	}{
+		{"alice@example.com", "$"},
+		{"role", "$.users['alice@example.com']"},
+		{"ab12cd34ef56ab12cd34ef56ab12cd34", "$"},
+		{"role", "invalid-path"},
+	} {
+		if SafeForProvider(tc.name, tc.parent) {
+			t.Fatalf("expected SafeForProvider(%q, %q)=false", tc.name, tc.parent)
+		}
+	}
+}
+
+func TestGenerateValuesRejectsUnsafeCandidateBeforeProviderCall(t *testing.T) {
+	provider := failIfCalledValueProvider{t: t}
+	for _, cand := range []ValueCandidate{
+		{Name: "alice@example.com", Location: model.LocationQuery},
+		{Name: "role", Location: model.LocationJSON, JSONParent: "$.users['alice@example.com']"},
+	} {
+		_, err := GenerateValues(context.Background(), provider, ValueInput{Candidate: cand}, 4)
+		if !errors.Is(err, ErrUnsafeProviderCandidate) {
+			t.Fatalf("candidate=%+v err=%v want ErrUnsafeProviderCandidate", cand, err)
+		}
+	}
+}
+
+func TestSemanticStringRejectsDestructiveVerbs(t *testing.T) {
+	input := ValueInput{Candidate: ValueCandidate{Name: "action", Location: model.LocationQuery}}
+	bad := []string{"delete_all", "deleteAll", "purge", "wipe", "destroy", "truncate", "drop_table", "revoke", "reset_all", "DELETEAll", "forceDELETE"}
+	good := []string{"internal", "deleted", "archived", "public", "format"}
+
+	var suggestions []ValueSuggestion
+	for _, v := range bad {
+		suggestions = append(suggestions, ValueSuggestion{Value: v, Kind: "string", Priority: 100})
+	}
+	for _, v := range good {
+		suggestions = append(suggestions, ValueSuggestion{Value: v, Kind: "string", Priority: 50})
+	}
+	values, audit := evaluateValueSuggestions(input, suggestions, 20)
+	if len(values) != len(good) {
+		t.Fatalf("admitted=%v want=%v (audit=%+v)", values, good, audit)
+	}
+	badSet := map[string]bool{}
+	for _, v := range bad {
+		badSet[v] = true
+	}
+	for _, rec := range audit {
+		if badSet[rec.Value] && rec.RejectionReason != "destructive_value" {
+			t.Fatalf("expected destructive_value rejection for %q, got %+v", rec.Value, rec)
+		}
 	}
 }

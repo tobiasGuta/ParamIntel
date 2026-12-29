@@ -42,7 +42,7 @@ func main() {
 	var baselineN, expectedBaselineStatus, chunk, trials, jsonDepth, valueAwareBudget, aiCandidateBudget, aiValueBudget, aiValueCandidateBudget int
 	var timeout, delay, aiTimeout time.Duration
 	var minConf float64
-	var verbose, characterize, valueAware, allowStateChanging, showVersion, aiAdvisorEnabled, aiValueAdvisorEnabled, jsonScaffold, force bool
+	var verbose, characterize, valueAware, allowStateChanging, showVersion, aiAdvisorEnabled, aiValueAdvisorEnabled, aiAllowWordlist, jsonScaffold, force, includeValues bool
 
 	flag.StringVar(&reqPath, "request", "", "raw HTTP request file (required)")
 	flag.StringVar(&wordPath, "wordlist", "", "optional parameter wordlist")
@@ -80,6 +80,8 @@ func main() {
 	flag.StringVar(&aiContextResponsePath, "ai-context-response", "", "optional raw HTTP response or JSON body override for sanitized AI context; a collected baseline response is used by default")
 	flag.IntVar(&aiCandidateBudget, "ai-candidate-budget", 12, "maximum AI-suggested candidates admitted to discovery")
 	flag.BoolVar(&aiValueAdvisorEnabled, "ai-value-advisor", false, "enable bounded AI semantic value suggestions after clean generic/deterministic misses")
+	flag.BoolVar(&aiAllowWordlist, "ai-allow-wordlist", false, "allow -ai-value-advisor to query candidate names that come only from -wordlist (unsafe/token-like names remain blocked)")
+	flag.BoolVar(&includeValues, "include-values", false, "include raw JSON string and number response values in report evidence (redacted by default)")
 	flag.IntVar(&aiValueBudget, "ai-value-budget", 4, "maximum AI-suggested values admitted per candidate")
 	flag.IntVar(&aiValueCandidateBudget, "ai-value-candidate-budget", 8, "maximum candidates submitted to the AI Semantic Value Advisor")
 	flag.DurationVar(&aiTimeout, "ai-timeout", defaultAIProviderTimeout, "AI provider request timeout")
@@ -121,8 +123,8 @@ func main() {
 	fatal(err)
 	tmpl, err := httpraw.Parse(raw, scheme)
 	fatal(err)
-	if methodMayChangeState(tmpl.Method) && !allowStateChanging {
-		fatal(fmt.Errorf("request method %s may be state-changing; confirm authorization and side-effect risk, then rerun with -allow-state-changing", tmpl.Method))
+	if unsafe, reason := model.RequestMayChangeState(tmpl); unsafe && !allowStateChanging {
+		fatal(fmt.Errorf("%s may be state-changing; confirm authorization and side-effect risk, then rerun with -allow-state-changing", reason))
 	}
 
 	var openAPIDoc *schemaintel.Document
@@ -308,50 +310,17 @@ func main() {
 			InputPolicy:   "sanitized structure, candidate metadata, and bounded enum-like semantic hints",
 			ContextSource: aiContextSource,
 		}
-		remainingCandidates := aiValueCandidateBudget
-		semanticValueAdvisor = func(ctx context.Context, candidate model.Candidate, deterministic []model.ProbeValue) (discovery.SemanticValueAdvice, error) {
-			if remainingCandidates <= 0 {
-				return discovery.SemanticValueAdvice{}, nil
-			}
-			remainingCandidates--
-			excluded := make([]aiadvisor.ValueIdentity, 0, len(deterministic))
-			for _, value := range deterministic {
-				excluded = append(excluded, aiadvisor.ValueIdentity{Kind: value.Kind, Raw: value.Raw})
-			}
-			valueCandidate := aiadvisor.ValueCandidate{
-				Name:       candidate.Name,
-				Location:   candidate.Location,
-				JSONParent: candidate.JSONParent,
-			}
-			valueInput := aiadvisor.ValueInput{
-				Application:    advisorInput,
-				Candidate:      valueCandidate,
-				SemanticHints:  aiadvisor.BuildSemanticValueHints(aiContextRaw, valueCandidate, 12),
-				ExcludedValues: excluded,
-			}
-			result, err := aiadvisor.GenerateValues(ctx, aiProvider, valueInput, aiValueBudget)
-			if err != nil {
-				return discovery.SemanticValueAdvice{}, err
-			}
-			aiValueSummary.CandidateQueries++
-			aiValueSummary.SuggestedValues += result.SuggestedCount
-			aiValueSummary.AcceptedValues += result.AcceptedCount
-			if verbose {
-				fmt.Printf("[*] AI Semantic Value Advisor: %s (%s)\n", model.SafeTerminal(candidate.Name), model.SafeTerminal(candidate.Location))
-				fmt.Printf("    local relevance: %d\n", aiadvisor.ValueCandidateRelevance(advisorInput, valueCandidate))
-				fmt.Printf("    semantic hints: %d\n", len(valueInput.SemanticHints))
-				fmt.Printf("    suggested values: %d\n", result.SuggestedCount)
-				fmt.Printf("    accepted value hypotheses: %d\n", result.AcceptedCount)
-				for _, item := range result.Audit {
-					fmt.Printf("    value hypothesis: %q kind=%s priority=%d admission=%s", item.Value, model.SafeTerminal(item.Kind), item.Priority, model.SafeTerminal(item.Admission))
-					if item.RejectionReason != "" {
-						fmt.Printf(" rejection=%s", model.SafeTerminal(item.RejectionReason))
-					}
-					fmt.Printf("\n")
-				}
-			}
-			return discovery.SemanticValueAdvice{Values: result.Values, Queried: true}, nil
-		}
+		semanticValueAdvisor = buildSemanticValueAdvisor(
+			aiProvider,
+			advisorInput,
+			aiContextRaw,
+			aiValueBudget,
+			aiValueCandidateBudget,
+			aiAllowWordlist,
+			verbose,
+			aiValueSummary,
+			candidates.Builtin,
+		)
 	}
 
 	var rescueAudits []model.RescueCandidateAudit
@@ -427,6 +396,10 @@ func main() {
 		}
 	}
 
+	reportParams := params
+	if !includeValues {
+		reportParams = model.RedactParameterEvidence(params)
+	}
 	report := model.ScanReport{
 		Version:        version,
 		Target:         model.RedactURL(tmpl.URL),
@@ -436,7 +409,7 @@ func main() {
 		AIAdvisor:      aiSummary,
 		AIValueAdvisor: aiValueSummary,
 		ValueAware:     valueAwareSummary,
-		Parameters:     params,
+		Parameters:     reportParams,
 	}
 	b, err := json.MarshalIndent(report, "", "  ")
 	fatal(err)
@@ -590,12 +563,7 @@ func parseLocations(spec string) ([]string, error) {
 }
 
 func methodMayChangeState(method string) bool {
-	switch strings.ToUpper(strings.TrimSpace(method)) {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return false
-	default:
-		return true
-	}
+	return model.MethodMayChangeState(method)
 }
 
 func fatal(err error) {

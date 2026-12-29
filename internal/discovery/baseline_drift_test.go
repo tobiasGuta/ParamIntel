@@ -247,3 +247,34 @@ func TestAuthDriftRecheckBudgetIsGlobalAndFailClosed(t *testing.T) {
 		t.Fatalf("expected only fixed global recheck budget, got %d clean requests", clean.Load())
 	}
 }
+
+func TestMethodOverrideRequestDoesNotTriggerExtraCleanRequests(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n <= 3 {
+			_, _ = fmt.Fprint(w, `{"user":"member"}`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"error":"unauthorized"}`)
+	}))
+	defer srv.Close()
+	tmpl := model.RequestTemplate{
+		Method:  http.MethodGet,
+		URL:     srv.URL,
+		Headers: http.Header{"X-HTTP-Method-Override": []string{"DELETE"}},
+	}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := (Engine{Client: srv.Client(), Config: Config{
+		ExpectedBaselineStatus: http.StatusOK,
+	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
+	requireStatusDrift(t, err, "unsafe_to_recheck")
+	if results != nil || calls.Load() != 4 {
+		t.Fatalf("method-override request must abort without extra clean requests: calls=%d results=%+v", calls.Load(), results)
+	}
+}

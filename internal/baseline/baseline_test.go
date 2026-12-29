@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	cmp "github.com/tobiasGuta/ParamIntel/internal/compare"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
 
@@ -402,5 +403,30 @@ func TestSendMutationsRedactsQuerySecretsInTransportError(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "TOPSECRET") {
 		t.Fatalf("transport error leaked query secret: %v", err)
+	}
+}
+
+func TestSendMutationsAndBuildRejectOversizedJSONPaths(t *testing.T) {
+	bigKey := strings.Repeat("k", 64<<10)
+	items := strings.Repeat("1,", 499) + "1"
+	payload := `{"` + bigKey + `":[` + items + `]}`
+	if len(payload) >= MaxResponseBodyBytes {
+		t.Fatalf("test payload must be under 4 MiB cap; got %d", len(payload))
+	}
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(payload)),
+			Request:    r,
+		}, nil
+	})}
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: "http://example.test"}
+	if _, err := SendMutations(context.Background(), client, tmpl, nil); !errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
+		t.Fatalf("SendMutations err=%v want ErrJSONFlattenBudgetExceeded", err)
+	}
+	if _, err := Build(context.Background(), client, tmpl, 2); !errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
+		t.Fatalf("Build err=%v want ErrJSONFlattenBudgetExceeded", err)
 	}
 }

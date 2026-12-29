@@ -1,7 +1,9 @@
 package compare
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -105,5 +107,21 @@ func TestJSONPathDottedAndMetadataKeysDoNotCollide(t *testing.T) {
 	meta := Snapshot(200, nil, []byte(`{"__keys":"literal"}`))
 	if meta.JSONPaths["$.__keys"] != "__keys" || meta.JSONPaths["$['__keys']"] != "s:literal" {
 		t.Fatalf("metadata collision: %+v", meta.JSONPaths)
+	}
+}
+
+func TestSnapshotCheckedRejectsOversizedJSONPaths(t *testing.T) {
+	// ~64 KiB key over a 500-item array expands to ~32 MiB of paths from a ~66 KiB JSON body.
+	bigKey := strings.Repeat("k", 64<<10)
+	items := strings.Repeat("1,", 499) + "1"
+	body := []byte(`{"` + bigKey + `":[` + items + `]}`)
+
+	if _, err := SnapshotChecked(200, nil, body); !errors.Is(err, ErrJSONFlattenBudgetExceeded) {
+		t.Fatalf("SnapshotChecked err=%v want ErrJSONFlattenBudgetExceeded", err)
+	}
+
+	small := []byte(`{"abcdef":[1,2,3,4,5,6,7,8,9,10]}`)
+	if _, err := SnapshotWithBudget(200, nil, small, 64); !errors.Is(err, ErrJSONFlattenBudgetExceeded) {
+		t.Fatalf("SnapshotWithBudget(64) err=%v want ErrJSONFlattenBudgetExceeded", err)
 	}
 }

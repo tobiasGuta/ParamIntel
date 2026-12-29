@@ -29,18 +29,20 @@ func Parse(raw []byte, defaultScheme string) (model.RequestTemplate, error) {
 	}
 	method, target := parts[0], parts[1]
 	headers := make(http.Header)
+	lineNum := 1
 	for {
 		line, err := r.ReadString('\n')
 		if err != nil && len(line) == 0 {
 			return model.RequestTemplate{}, fmt.Errorf("read headers: %w", err)
 		}
+		lineNum++
 		line = strings.TrimRight(line, "\r\n")
 		if line == "" {
 			break
 		}
 		idx := strings.IndexByte(line, ':')
 		if idx <= 0 {
-			return model.RequestTemplate{}, fmt.Errorf("invalid header line %q", line)
+			return model.RequestTemplate{}, fmt.Errorf("invalid header at line %d", lineNum)
 		}
 		headers.Add(strings.TrimSpace(line[:idx]), strings.TrimSpace(line[idx+1:]))
 	}
@@ -83,13 +85,26 @@ func Parse(raw []byte, defaultScheme string) (model.RequestTemplate, error) {
 
 	var finalURL string
 	if u, err := url.Parse(target); err == nil && u.IsAbs() {
+		if (!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) || u.Host == "" {
+			return model.RequestTemplate{}, fmt.Errorf("unsupported request target scheme %q", u.Scheme)
+		}
 		finalURL = u.String()
 	} else {
-		host := headers.Get("Host")
+		if !strings.HasPrefix(target, "/") {
+			return model.RequestTemplate{}, fmt.Errorf("invalid relative request target: must start with '/'")
+		}
+		host := strings.TrimSpace(headers.Get("Host"))
 		if host == "" {
 			return model.RequestTemplate{}, fmt.Errorf("missing Host header for relative request target")
 		}
+		if strings.ContainsAny(host, "@/?#\\ \t\r\n") {
+			return model.RequestTemplate{}, fmt.Errorf("invalid Host header")
+		}
 		finalURL = defaultScheme + "://" + host + target
+		parsed, err := url.Parse(finalURL)
+		if err != nil || parsed.User != nil || !strings.EqualFold(parsed.Host, host) {
+			return model.RequestTemplate{}, fmt.Errorf("invalid relative request target or Host header")
+		}
 	}
 	return model.RequestTemplate{Method: method, URL: finalURL, Headers: headers, Body: bodyBytes}, nil
 }

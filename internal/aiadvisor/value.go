@@ -2,11 +2,13 @@ package aiadvisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
@@ -16,7 +18,10 @@ const (
 	ValueAdmissionRejected = "rejected"
 )
 
-var safeSemanticString = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9 _.:+-]{0,79}$")
+var (
+	ErrUnsafeProviderCandidate = errors.New("candidate metadata failed provider sanitization")
+	safeSemanticString         = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9 _.:+-]{0,79}$")
+)
 
 type ValueInput struct {
 	Application    Input           `json:"application"`
@@ -76,6 +81,9 @@ func GenerateValues(ctx context.Context, provider Provider, input ValueInput, li
 	valueProvider, ok := provider.(ValueProvider)
 	if !ok {
 		return ValueResult{}, fmt.Errorf("AI provider %q does not support semantic value suggestions", provider.Name())
+	}
+	if !SafeForProvider(input.Candidate.Name, input.Candidate.JSONParent) {
+		return ValueResult{}, ErrUnsafeProviderCandidate
 	}
 	suggestions, err := valueProvider.SuggestValues(ctx, input, limit)
 	if err != nil {
@@ -166,6 +174,51 @@ func evaluateValueSuggestions(input ValueInput, suggestions []ValueSuggestion, l
 	return values, audit
 }
 
+var destructiveValueVerbs = map[string]struct{}{
+	"delete": {}, "destroy": {}, "purge": {}, "wipe": {}, "truncate": {},
+	"erase": {}, "drop": {}, "nuke": {}, "remove": {}, "revoke": {},
+	"terminate": {}, "kill": {}, "flush": {}, "shutdown": {}, "reset": {},
+	"deactivate": {}, "uninstall": {}, "unlink": {}, "expunge": {}, "shred": {},
+	"prune": {},
+}
+
+func hasDestructiveVerb(s string) bool {
+	for _, tok := range splitWordTokens(s) {
+		if _, bad := destructiveValueVerbs[tok]; bad {
+			return true
+		}
+	}
+	return false
+}
+
+func splitWordTokens(s string) []string {
+	var tokens []string
+	var cur []rune
+	runes := []rune(s)
+	flush := func() {
+		if len(cur) > 0 {
+			tokens = append(tokens, strings.ToLower(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	for i, r := range runes {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) && len(cur) > 0 {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				flush()
+			}
+		}
+		cur = append(cur, r)
+	}
+	flush()
+	return tokens
+}
+
 func normalizeSuggestedValue(location, kind, raw string) (model.ProbeValue, string, bool) {
 	if len([]rune(raw)) > 80 {
 		return model.ProbeValue{}, "value_too_long", false
@@ -178,6 +231,9 @@ func normalizeSuggestedValue(location, kind, raw string) (model.ProbeValue, stri
 		if !safeSemanticString.MatchString(raw) {
 			return model.ProbeValue{}, "unsafe_string", false
 		}
+		if hasDestructiveVerb(raw) {
+			return model.ProbeValue{}, "destructive_value", false
+		}
 		return model.StringValue(raw), "", true
 	}
 
@@ -188,6 +244,9 @@ func normalizeSuggestedValue(location, kind, raw string) (model.ProbeValue, stri
 		}
 		if !safeSemanticString.MatchString(raw) {
 			return model.ProbeValue{}, "unsafe_string", false
+		}
+		if hasDestructiveVerb(raw) {
+			return model.ProbeValue{}, "destructive_value", false
 		}
 		return model.StringValue(raw), "", true
 	case "boolean":
