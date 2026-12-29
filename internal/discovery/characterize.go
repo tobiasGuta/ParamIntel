@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"errors"
 
 	cmp "github.com/tobiasGuta/ParamIntel/internal/compare"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -17,8 +16,8 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 	generic, err := e.sendProbe(ctx, tmpl, p, []model.Mutation{e.mutation(candidate, model.StringValue(probeToken))})
 	var guess semantics.TypeGuess
 	if err != nil {
-		if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
-			e.warnJSONBudgetExceeded(candidate, "characterization")
+		if reason, ok := inconclusiveProbeReason(err); ok {
+			e.warnInconclusiveProbe(candidate, "characterization", reason)
 		} else {
 			return err
 		}
@@ -35,8 +34,8 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 	for _, value := range semantics.ProfileValues(candidate.Name, candidate.Location) {
 		s, err := e.sendProbe(ctx, tmpl, p, []model.Mutation{e.mutation(candidate, value)})
 		if err != nil {
-			if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
-				e.warnJSONBudgetExceeded(candidate, "characterization")
+			if reason, ok := inconclusiveProbeReason(err); ok {
+				e.warnInconclusiveProbe(candidate, "characterization", reason)
 				result.ValueProfile = append(result.ValueProfile, model.ValueObservation{
 					Value: value.Raw, ValueKind: value.Kind,
 					Classification: "inconclusive",

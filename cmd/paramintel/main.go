@@ -369,8 +369,10 @@ func main() {
 		InconclusiveObserver:   inconclusiveObserver,
 		JSONScaffold:           jsonScaffold,
 	}}
-	params, err := engine.ScanWithCandidates(ctx, tmpl, profile, words, seeded)
-	fatal(err)
+	params, scanErr := engine.ScanWithCandidates(ctx, tmpl, profile, words, seeded)
+	if scanErr != nil && len(params) == 0 {
+		fatal(scanErr)
+	}
 	finalizeAIAdvisorSummary(aiSummary, params)
 	if aiValueSummary != nil {
 		for _, parameter := range params {
@@ -428,15 +430,26 @@ func main() {
 		InconclusiveCandidates: reportInconclusive,
 		Parameters:             reportParams,
 	}
+	if scanErr != nil {
+		report.Incomplete = true
+		report.Error = model.SafeTerminal(model.RedactURLError(scanErr).Error())
+	}
 	b, err := json.MarshalIndent(report, "", "  ")
 	fatal(err)
 	b = append(b, '\n')
 	if outPath != "" {
 		fatal(os.WriteFile(outPath, b, 0600))
+		if scanErr != nil {
+			fmt.Fprintf(os.Stderr, "wrote partial report %s (%d parameters)\n", outPath, len(params))
+			fatal(scanErr)
+		}
 		fmt.Printf("wrote %s (%d parameters)\n", outPath, len(params))
 		return
 	}
 	_, _ = os.Stdout.Write(b)
+	if scanErr != nil {
+		fatal(scanErr)
+	}
 }
 
 func validateDelay(delay time.Duration) error {

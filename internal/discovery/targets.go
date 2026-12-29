@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -189,13 +188,13 @@ func (e Engine) narrow(ctx context.Context, tmpl model.RequestTemplate, p model.
 	var out []model.Candidate
 	var excluded []string
 	for _, half := range [][]model.Candidate{group[:mid], group[mid:]} {
-		ok, exceeded, err := e.groupInteresting(ctx, tmpl, p, half)
+		ok, reason, err := e.groupInteresting(ctx, tmpl, p, half)
 		if err != nil {
 			return nil, nil, err
 		}
-		if exceeded {
+		if reason != "" {
 			if len(half) == 1 {
-				e.warnJSONBudgetExceeded(half[0], "discovery")
+				e.warnInconclusiveProbe(half[0], "discovery", reason)
 				excluded = append(excluded, candidateKey(half[0]))
 				continue
 			}
@@ -220,10 +219,10 @@ func (e Engine) narrow(ctx context.Context, tmpl model.RequestTemplate, p model.
 	return out, excluded, nil
 }
 
-func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) (bool, bool, error) {
+func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate, p model.BaselineProfile, group []model.Candidate) (bool, string, error) {
 	probeToken, err := token()
 	if err != nil {
-		return false, false, err
+		return false, "", err
 	}
 	value := model.StringValue(probeToken)
 	if len(group) == 1 {
@@ -237,12 +236,12 @@ func (e Engine) groupInteresting(ctx context.Context, tmpl model.RequestTemplate
 	}
 	s, err := e.sendProbe(ctx, tmpl, p, mutations)
 	if err != nil {
-		if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
-			return false, true, nil
+		if reason, ok := inconclusiveProbeReason(err); ok {
+			return false, reason, nil
 		}
-		return false, false, fmt.Errorf("probe group %s: %w", fmtCandidate(group[0]), err)
+		return false, "", fmt.Errorf("probe group %s: %w", fmtCandidate(group[0]), err)
 	}
-	return cmp.AgainstBaseline(p, s).Meaningful, false, nil
+	return cmp.AgainstBaseline(p, s).Meaningful, "", nil
 }
 
 func targetLocations(targets []model.Candidate) []string {

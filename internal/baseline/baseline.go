@@ -119,16 +119,18 @@ func SendMutations(ctx context.Context, client *http.Client, tmpl model.RequestT
 	if err != nil {
 		return model.Snapshot{}, err
 	}
-	truncated := false
 	if len(body) > MaxResponseBodyBytes {
-		truncated = true
-		body = body[:MaxResponseBodyBytes]
+		return model.Snapshot{
+			StatusCode: resp.StatusCode,
+			Headers:    resp.Header.Clone(),
+			Body:       body[:MaxResponseBodyBytes],
+			Truncated:  true,
+		}, nil
 	}
 	snap, err := cmp.SnapshotChecked(resp.StatusCode, resp.Header.Clone(), body)
 	if err != nil {
 		return model.Snapshot{}, err
 	}
-	snap.Truncated = truncated
 	return snap, nil
 }
 

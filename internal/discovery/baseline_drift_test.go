@@ -313,3 +313,36 @@ func TestCleanRecheckOversizedJSONFailsClosedAsAmbiguousDrift(t *testing.T) {
 		t.Fatalf("oversized clean recheck must fail closed as ambiguous: results=%+v drift=%+v", results, drift)
 	}
 }
+
+func TestCleanRecheckTruncatedResponseFailsClosedAsAmbiguousDrift(t *testing.T) {
+	truncatedBody := strings.Repeat("a", baseline.MaxResponseBodyBytes+16)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n <= 3 {
+			_, _ = fmt.Fprint(w, `{"user":"member"}`)
+			return
+		}
+		if n == 4 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprint(w, `{"error":"unauthorized"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, truncatedBody)
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := (Engine{Client: srv.Client(), Config: Config{
+		ExpectedBaselineStatus: http.StatusOK, ChunkSize: 1,
+	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
+	drift := requireStatusDrift(t, err, "ambiguous")
+	if results != nil || len(drift.RecheckStatus) != 0 {
+		t.Fatalf("truncated clean recheck must fail closed as ambiguous: results=%+v drift=%+v", results, drift)
+	}
+}

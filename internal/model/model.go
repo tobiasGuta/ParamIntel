@@ -273,6 +273,8 @@ type ScanReport struct {
 	Target                 string                  `json:"target"`
 	Method                 string                  `json:"method"`
 	RequestsTotal          int64                   `json:"requests_total,omitempty"`
+	Incomplete             bool                    `json:"incomplete,omitempty"`
+	Error                  string                  `json:"error,omitempty"`
 	Baseline               BaselineSummary         `json:"baseline"`
 	AIAdvisor              *AIAdvisorSummary       `json:"ai_advisor,omitempty"`
 	AIValueAdvisor         *AIValueAdvisorSummary  `json:"ai_value_advisor,omitempty"`

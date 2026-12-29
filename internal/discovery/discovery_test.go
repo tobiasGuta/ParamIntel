@@ -3,11 +3,14 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tobiasGuta/ParamIntel/internal/baseline"
@@ -590,5 +593,138 @@ func TestOversizedJSONInCharacterizeAndValueAwareMarksInconclusive(t *testing.T)
 	}
 	if !strings.Contains(warnings, "inconclusive") {
 		t.Fatalf("expected inconclusive warning, got: %q", warnings)
+	}
+}
+
+func TestScanReturnsPartialVerifiedResultsOnLateRateLimit(t *testing.T) {
+	var previewCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("preview") {
+			// Let initial group screening and narrowing succeed so debug finishes
+			// verifying first, then rate-limit during preview's verification phase.
+			if previewCalls.Add(1) >= 3 {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = fmt.Fprint(w, `{"error":"rate limited"}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"ok":true,"preview_enabled":true}`)
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			_, _ = fmt.Fprint(w, `{"ok":true,"debug_enabled":true}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL + "/api", Headers: make(http.Header)}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:     []string{model.LocationQuery},
+		ChunkSize:     2,
+		Trials:        2,
+		MinConfidence: 0.60,
+		Characterize:  false,
+		ValueAware:    false,
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "preview"})
+	var backoff *baseline.BackoffError
+	if !errors.As(err, &backoff) {
+		t.Fatalf("expected BackoffError, got %T %v", err, err)
+	}
+	if len(results) != 1 || results[0].Name != "debug" {
+		t.Fatalf("expected partial verified result [debug], got: %+v", results)
+	}
+}
+
+func TestBaselineAndJSONProbesUseSameJSONEncoding(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body, _ := io.ReadAll(r.Body)
+		if string(body) == `{"a":3,"z":1}` {
+			_, _ = fmt.Fprint(w, `{"encoding":"canonical"}`)
+			return
+		}
+		if strings.Contains(string(body), `"a":3`) && strings.Contains(string(body), `"z":1`) {
+			_, _ = fmt.Fprint(w, `{"encoding":"canonical"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"encoding":"raw_diff"}`)
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{
+		Method:  http.MethodPost,
+		URL:     srv.URL + "/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte("{\n  \"z\": 1,\n  \"a\": 2,\n  \"a\": 3\n}"),
+	}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:     []string{model.LocationJSON},
+		ChunkSize:     2,
+		Trials:        2,
+		MinConfidence: 0.60,
+		Characterize:  false,
+		ValueAware:    false,
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"unused1", "unused2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("canonical encoding mismatch caused false positive: %+v", results)
+	}
+}
+
+func TestTruncatedProbeResponseSplitsGroupAndMarksInconclusive(t *testing.T) {
+	truncatedBody := strings.Repeat("x", baseline.MaxResponseBodyBytes+16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("limit") {
+			_, _ = io.WriteString(w, truncatedBody)
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			_, _ = fmt.Fprint(w, `{"ok":true,"debug_enabled":true}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL + "/api", Headers: make(http.Header)}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inconclusive []model.InconclusiveCandidate
+	e := Engine{Client: srv.Client(), Config: Config{
+		Locations:            []string{model.LocationQuery},
+		ChunkSize:            8,
+		Trials:               2,
+		MinConfidence:        0.60,
+		Characterize:         false,
+		ValueAware:           false,
+		InconclusiveObserver: func(item model.InconclusiveCandidate) { inconclusive = append(inconclusive, item) },
+	}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"unused1", "limit", "debug", "unused2"})
+	if err != nil {
+		t.Fatalf("truncated probe response must not abort scan: %v", err)
+	}
+	if len(results) != 1 || results[0].Name != "debug" {
+		t.Fatalf("expected debug verified, got: %+v", results)
+	}
+	if len(inconclusive) != 1 || inconclusive[0].Name != "limit" || inconclusive[0].Stage != "discovery" || inconclusive[0].Reason != "response_body_truncated" {
+		t.Fatalf("unexpected inconclusive entries: %+v", inconclusive)
 	}
 }

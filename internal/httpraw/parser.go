@@ -15,8 +15,12 @@ import (
 )
 
 func Parse(raw []byte, defaultScheme string) (model.RequestTemplate, error) {
+	defaultScheme = strings.ToLower(strings.TrimSpace(defaultScheme))
 	if defaultScheme == "" {
 		defaultScheme = "https"
+	}
+	if defaultScheme != "http" && defaultScheme != "https" {
+		return model.RequestTemplate{}, fmt.Errorf("unsupported default scheme %q", defaultScheme)
 	}
 	r := bufio.NewReader(bytes.NewReader(raw))
 	requestLine, err := r.ReadString('\n')

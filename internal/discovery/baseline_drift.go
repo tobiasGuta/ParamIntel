@@ -57,6 +57,9 @@ func (e Engine) sendProbe(
 	if err != nil {
 		return model.Snapshot{}, err
 	}
+	if s.Truncated {
+		return model.Snapshot{}, baseline.ErrResponseBodyTooLarge
+	}
 	expected := e.Config.ExpectedBaselineStatus
 	if expected < 200 || expected > 299 ||
 		!p.StatusStable || p.StatusCode != expected ||
@@ -88,13 +91,17 @@ func (e Engine) sendProbe(
 	for i := 0; i < driftConfirmationSamples; i++ {
 		clean, recheckErr := baseline.SendMutations(ctx, e.Client, tmpl, nil)
 		if recheckErr != nil {
-			if errors.Is(recheckErr, cmp.ErrJSONFlattenBudgetExceeded) {
+			if errors.Is(recheckErr, cmp.ErrJSONFlattenBudgetExceeded) || errors.Is(recheckErr, baseline.ErrResponseBodyTooLarge) {
 				evidence.Reason = "ambiguous"
 				return model.Snapshot{}, evidence
 			}
 			// Preserve the existing typed 429/503 backoff errors. Never treat
 			// rate-limit responses as valid baseline or candidate evidence.
 			return model.Snapshot{}, fmt.Errorf("clean baseline recheck %d: %w", i+1, recheckErr)
+		}
+		if clean.Truncated {
+			evidence.Reason = "ambiguous"
+			return model.Snapshot{}, evidence
 		}
 		evidence.RecheckStatus = append(evidence.RecheckStatus, clean.StatusCode)
 	}

@@ -470,7 +470,7 @@ Known limiter/backoff responses are rejected before they can become behavioral e
 - ordinary 503 responses without a valid `Retry-After` remain available to normal comparison;
 - ordinary 403 responses are not automatically classified as rate limiting.
 
-ParamIntel does not automatically retry after known backoff responses.
+ParamIntel does not automatically retry after known backoff responses. If a rate limit or other error interrupts a scan after some parameters have already been verified, ParamIntel exits non-zero while writing a partial report marked `"incomplete": true` with the redacted `"error"`. Candidates dropped due to oversized or truncated responses are listed in `"inconclusive_candidates"`.
 
 ## Global request pacing
 
@@ -654,7 +654,7 @@ labs/v0.5-rate-limit/README.md
 
 ## Known boundaries
 
-v0.9 deliberately does **not** add:
+ParamIntel deliberately does **not** include:
 
 - generic API endpoint enumeration from OpenAPI;
 - broad schema fuzzing;
@@ -670,7 +670,6 @@ v0.9 deliberately does **not** add:
 - candidate-vs-control evidence-signature attribution when both sides change;
 - cache-aware probe correlation or automatic cache-buster orchestration;
 - header or cookie discovery locations;
-- AI-generated semantic values;
 - automatic retry or sleeping after `Retry-After`;
 - adaptive concurrency;
 - broad WAF/rate-limit inference;

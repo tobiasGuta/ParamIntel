@@ -271,3 +271,36 @@ func TestApplyRejectsInvalidTypedProbeValues(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyCanonicalizesJSONBodyWithoutMutations(t *testing.T) {
+	tmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     "https://example.test/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte("{\n  \"z\": 1,\n  \"a\": 2,\n  \"a\": 3\n}"),
+	}
+	out, err := Apply(tmpl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out.Body) != `{"a":3,"z":1}` {
+		t.Fatalf("canonicalized body=%q want=%q", out.Body, `{"a":3,"z":1}`)
+	}
+
+	// Non-JSON, form, JSON array, and multi-value bodies remain unchanged.
+	unchangedCases := []model.RequestTemplate{
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"text/plain"}}, Body: []byte("hello world")},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}}, Body: []byte("a=1&b=2")},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte("[1, 2, 3]")},
+		{Method: "POST", URL: "https://example.test/api", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: []byte(`{"a":1}{"b":2}`)},
+	}
+	for _, tc := range unchangedCases {
+		got, err := Apply(tc, nil)
+		if err != nil {
+			t.Fatalf("Apply(%q) err=%v", tc.Body, err)
+		}
+		if string(got.Body) != string(tc.Body) {
+			t.Fatalf("body unexpectedly modified: got=%q want=%q", got.Body, tc.Body)
+		}
+	}
+}

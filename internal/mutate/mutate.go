@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -67,15 +68,9 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 		// structure rather than requiring a JSON MIME type. The original header
 		// is preserved so replay semantics remain faithful to the captured
 		// request.
-		var root any
-		dec := json.NewDecoder(bytes.NewReader(out.Body))
-		dec.UseNumber()
-		if err := dec.Decode(&root); err != nil {
-			return model.RequestTemplate{}, fmt.Errorf("json mutation requires a parseable JSON body: %w", err)
-		}
-		obj, ok := root.(map[string]any)
-		if !ok {
-			return model.RequestTemplate{}, fmt.Errorf("json discovery currently requires an object root")
+		obj, err := decodeJSONObject(out.Body)
+		if err != nil {
+			return model.RequestTemplate{}, err
 		}
 
 		createdScaffolds := map[string]struct{}{}
@@ -109,17 +104,51 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 			}
 			parent[m.Candidate.Name] = val
 		}
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(obj); err != nil {
+		encoded, err := encodeJSONObject(obj)
+		if err != nil {
 			return model.RequestTemplate{}, err
 		}
-		out.Body = bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+		out.Body = encoded
+	} else if len(form) == 0 && len(bytes.TrimSpace(out.Body)) > 0 {
+		contentType := strings.ToLower(out.Headers.Get("Content-Type"))
+		if !strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
+			if obj, err := decodeJSONObject(out.Body); err == nil {
+				if encoded, encErr := encodeJSONObject(obj); encErr == nil {
+					out.Body = encoded
+				}
+			}
+		}
 	}
 
 	out.Headers.Del("Content-Length")
 	return out, nil
+}
+
+func decodeJSONObject(body []byte) (map[string]any, error) {
+	var root any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&root); err != nil {
+		return nil, fmt.Errorf("json mutation requires a parseable JSON body: %w", err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("json mutation requires a single JSON object body")
+	}
+	obj, ok := root.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("json discovery currently requires an object root")
+	}
+	return obj, nil
+}
+
+func encodeJSONObject(obj map[string]any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(obj); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}), nil
 }
 
 func appendRawFormOrQuery(raw string, additions map[string]string) string {
@@ -234,14 +263,8 @@ func JSONObjectParents(body []byte, maxDepth int) []string {
 	if maxDepth <= 0 {
 		maxDepth = 3
 	}
-	var root any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if err := dec.Decode(&root); err != nil {
-		return nil
-	}
-	obj, ok := root.(map[string]any)
-	if !ok {
+	obj, err := decodeJSONObject(body)
+	if err != nil {
 		return nil
 	}
 	out := []string{"$"}

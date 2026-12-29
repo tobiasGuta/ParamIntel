@@ -81,6 +81,9 @@ func TestParseRejectsRelativeTargetHostHijack(t *testing.T) {
 			t.Fatalf("expected rejection for %q, got URL=%q", raw, r.URL)
 		}
 	}
+	if _, err := Parse([]byte("GET /x HTTP/1.1\r\nHost: good.example\r\n\r\n"), "file"); err == nil {
+		t.Fatal("expected rejection for unsupported defaultScheme")
+	}
 }
 
 func TestParseMalformedHeaderErrorOmitsHeaderContent(t *testing.T) {
