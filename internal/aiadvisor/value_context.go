@@ -8,7 +8,21 @@ import (
 	"strings"
 )
 
-var enumHintKey = regexp.MustCompile(`(?i)(available|allowed|supported|valid|possible|visibility|status|state|mode|type|role|option|format)`)
+var safeEnumHintValue = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+
+var enumHintTokens = map[string]struct{}{
+	"available": {}, "allowed": {}, "supported": {}, "valid": {}, "possible": {},
+	"visibility": {}, "status": {}, "state": {}, "mode": {}, "type": {}, "role": {},
+	"option": {}, "format": {}, "level": {}, "scope": {}, "tier": {}, "category": {},
+	"kind": {}, "sort": {}, "order": {},
+}
+
+var sensitiveHintKeyTokens = map[string]struct{}{
+	"ip": {}, "host": {}, "domain": {}, "url": {}, "uri": {}, "email": {}, "phone": {},
+	"token": {}, "secret": {}, "key": {}, "password": {}, "credential": {}, "cookie": {},
+	"session": {}, "origin": {}, "cidr": {}, "subnet": {}, "address": {}, "header": {},
+	"user": {}, "username": {}, "account": {}, "path": {}, "file": {},
+}
 
 func BuildSemanticValueHints(rawContext []byte, candidate ValueCandidate, limit int) []string {
 	if limit <= 0 {
@@ -56,7 +70,12 @@ func walkSemanticHints(v any, key string, candidateTokens map[string]struct{}, s
 			walkSemanticHints(child, childKey, candidateTokens, seen, out)
 		}
 	case []any:
-		if !enumHintKey.MatchString(key) && !tokensOverlap(candidateTokens, normalizedSemanticTokens(key)) {
+		keyTokens := normalizedSemanticTokens(key)
+		if hasAnyToken(keyTokens, sensitiveHintKeyTokens) {
+			return
+		}
+		overlapsCandidate := tokensOverlap(candidateTokens, keyTokens)
+		if !hasAnyToken(keyTokens, enumHintTokens) && !overlapsCandidate {
 			return
 		}
 		for _, item := range typed {
@@ -65,7 +84,7 @@ func walkSemanticHints(v any, key string, candidateTokens map[string]struct{}, s
 				continue
 			}
 			s = strings.TrimSpace(s)
-			if !safeSemanticString.MatchString(s) {
+			if !safeEnumHintValue.MatchString(s) || looksLikeTokenOrIdentifier(s) {
 				continue
 			}
 			k := strings.ToLower(s)
@@ -74,7 +93,7 @@ func walkSemanticHints(v any, key string, candidateTokens map[string]struct{}, s
 			}
 			seen[k] = struct{}{}
 			score := 1
-			if tokensOverlap(candidateTokens, normalizedSemanticTokens(key)) {
+			if overlapsCandidate {
 				score += 2
 			}
 			*out = append(*out, struct {
@@ -83,6 +102,15 @@ func walkSemanticHints(v any, key string, candidateTokens map[string]struct{}, s
 			}{value: s, score: score})
 		}
 	}
+}
+
+func hasAnyToken(tokens, set map[string]struct{}) bool {
+	for token := range tokens {
+		if _, ok := set[token]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func ValueCandidateRelevance(input Input, candidate ValueCandidate) int {
@@ -144,6 +172,8 @@ func normalizedSemanticTokens(s string) map[string]struct{} {
 
 func singularSemanticToken(s string) string {
 	switch {
+	case s == "statuses" || strings.HasSuffix(s, "statuses"):
+		return strings.TrimSuffix(s, "es")
 	case len(s) > 4 && strings.HasSuffix(s, "ies"):
 		return strings.TrimSuffix(s, "ies") + "y"
 	case len(s) > 3 && strings.HasSuffix(s, "s") && !strings.HasSuffix(s, "ss"):

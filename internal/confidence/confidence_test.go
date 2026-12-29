@@ -35,3 +35,14 @@ func TestLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestScoreCapsHighConfidenceOnControlNoiseOrSingleTrial(t *testing.T) {
+	noisy := Score(10, 10, 1, 10, 2)
+	if noisy > 0.84 || Label(noisy) != "medium" {
+		t.Fatalf("noisy control should cap at medium (<=0.84), got %f (%s)", noisy, Label(noisy))
+	}
+	single := Score(1, 1, 0, 1, 2)
+	if single > 0.84 || single < 0.60 || Label(single) != "medium" {
+		t.Fatalf("single trial should be medium (0.60-0.84), got %f (%s)", single, Label(single))
+	}
+}

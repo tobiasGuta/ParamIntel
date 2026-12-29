@@ -55,9 +55,9 @@ func TestSchemaTypedProbeValueSupportsOnlyUnambiguousOpenAPIScalars(t *testing.T
 			wantOK: false,
 		},
 		{
-			name: "generic candidate rejected",
+			name:      "generic candidate rejected",
 			candidate: model.Candidate{Name: "beta_access", Location: model.LocationJSON, JSONParent: "$.profile"},
-			wantOK: false,
+			wantOK:    false,
 		},
 	}
 

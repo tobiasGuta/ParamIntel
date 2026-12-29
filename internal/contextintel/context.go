@@ -126,14 +126,11 @@ func oneLevelScaffoldableParent(path string, requestObjects, requestProperties m
 }
 
 func parentPath(path string) string {
-	if path == "" || path == "$" || !strings.HasPrefix(path, "$.") {
+	parent, _, ok := model.ParentJSONPath(path)
+	if !ok {
 		return ""
 	}
-	i := strings.LastIndex(path, ".")
-	if i <= 0 {
-		return ""
-	}
-	return path[:i]
+	return parent
 }
 
 type property struct {
@@ -191,6 +188,9 @@ func collectProperties(obj map[string]any, parent string, depth, maxDepth int, o
 		return
 	}
 	for name, value := range obj {
+		if model.HasControlRune(name) {
+			continue
+		}
 		path := join(parent, name)
 		*out = append(*out, property{Name: name, Path: path, Parent: parent, ObservedType: observedType(value)})
 		child, ok := value.(map[string]any)
@@ -223,8 +223,5 @@ func observedType(v any) string {
 }
 
 func join(parent, name string) string {
-	if parent == "$" {
-		return "$." + name
-	}
-	return parent + "." + name
+	return model.JoinJSONPath(parent, name)
 }

@@ -3,18 +3,19 @@ package aiadvisor
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
-	"github.com/tobiasGuta/ParamIntel/internal/mutate"
 )
 
 var (
 	uuidSegment     = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	intSegment      = regexp.MustCompile(`^[0-9]+$`)
+	hexSegment      = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 	keyPattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$`)
 	safePathSegment = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._~-]{0,31}$`)
 )
@@ -40,7 +41,7 @@ func BuildInput(tmpl model.RequestTemplate, rawContext []byte, locations []strin
 		Method:            strings.ToUpper(strings.TrimSpace(tmpl.Method)),
 		Path:              sanitizePath(u.Path),
 		QueryKeys:         sortedKeys(u.Query()),
-		JSONParents:       mutate.JSONObjectParents(tmpl.Body, maxDepth),
+		JSONParents:       sanitizedJSONParents(requestObject, maxDepth),
 		RequestJSONShape:  requestShape,
 		ResponseJSONShape: responseShape,
 	}
@@ -81,13 +82,47 @@ func formKeys(tmpl model.RequestTemplate) []string {
 func sortedKeys(values url.Values) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
-		if !keyPattern.MatchString(key) {
+		if !safeStructKey(key) {
 			continue
 		}
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func safeStructKey(key string) bool {
+	return keyPattern.MatchString(key) && !looksLikeTokenOrIdentifier(key)
+}
+
+func sanitizedJSONParents(obj map[string]any, maxDepth int) []string {
+	if obj == nil {
+		return nil
+	}
+	if maxDepth <= 0 {
+		maxDepth = 3
+	}
+	out := []string{"$"}
+	walkSanitizedParents(obj, "$", 0, maxDepth, &out)
+	return out
+}
+
+func walkSanitizedParents(obj map[string]any, path string, depth, maxDepth int, out *[]string) {
+	if depth >= maxDepth {
+		return
+	}
+	for k, v := range obj {
+		if !safeStructKey(k) {
+			continue
+		}
+		child, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		childPath := model.JoinJSONPath(path, k)
+		*out = append(*out, childPath)
+		walkSanitizedParents(child, childPath, depth+1, maxDepth, out)
+	}
 }
 
 func decodeJSONObject(body []byte) (map[string]any, bool) {
@@ -111,7 +146,7 @@ func shapeObject(obj map[string]any, depth, maxDepth int) map[string]any {
 	}
 	out := make(map[string]any, len(obj))
 	for key, value := range obj {
-		if !keyPattern.MatchString(key) {
+		if !safeStructKey(key) {
 			continue
 		}
 		switch typed := value.(type) {
@@ -183,9 +218,68 @@ func sanitizePath(path string) string {
 			segments[i] = "{value}"
 		case !safePathSegment.MatchString(segment):
 			segments[i] = "{value}"
+		case looksLikeTokenOrIdentifier(segment):
+			segments[i] = "{value}"
 		default:
 			segments[i] = segment
 		}
 	}
 	return strings.Join(segments, "/")
+}
+
+func looksLikeTokenOrIdentifier(s string) bool {
+	n := len(s)
+	if n >= 12 && hexSegment.MatchString(s) {
+		return true
+	}
+	var hasUpper, hasLower, hasDigit, hasSep bool
+	for i := 0; i < n; i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c == '-' || c == '_' || c == '.' || c == ':':
+			hasSep = true
+		}
+	}
+	if n >= 16 && (hasUpper || hasLower) && hasDigit {
+		return true
+	}
+	if n >= 8 && hasUpper && hasLower && hasDigit {
+		return true
+	}
+	if n >= 12 {
+		ent := shannonEntropy(s)
+		if ent > 4.0 {
+			return true
+		}
+		if ent > 3.6 && (hasDigit || hasSep || (hasUpper && hasLower)) {
+			return true
+		}
+	}
+	return false
+}
+
+func shannonEntropy(s string) float64 {
+	if len(s) == 0 {
+		return 0
+	}
+	var counts [256]int
+	for i := 0; i < len(s); i++ {
+		counts[s[i]]++
+	}
+	inv := 1.0 / float64(len(s))
+	var ent float64
+	for _, count := range counts {
+		if count == 0 {
+			continue
+		}
+		p := float64(count) * inv
+		ent -= p * math.Log2(p)
+	}
+	return ent
 }

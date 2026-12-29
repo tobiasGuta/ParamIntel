@@ -67,7 +67,6 @@ func TestProjectsGroundTruth(t *testing.T) {
 	}
 }
 
-
 func TestRequestFixturesAreValidRawHTTP(t *testing.T) {
 	fixtures := []string{
 		"request-items.txt",
@@ -94,7 +93,6 @@ func TestRequestFixturesAreValidRawHTTP(t *testing.T) {
 		})
 	}
 }
-
 
 func TestWordlistFixturesUseRealLineBreaks(t *testing.T) {
 	fixtures := []string{

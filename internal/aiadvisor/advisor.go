@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
@@ -230,18 +231,21 @@ func candidateKey(location, parent, name string) string {
 }
 
 func joinJSONPath(parent, name string) string {
-	if parent == "$" {
-		return "$." + name
-	}
-	return parent + "." + name
+	return model.JoinJSONPath(parent, name)
 }
 
 func boundedReason(reason string) string {
-	reason = strings.Join(strings.Fields(reason), " ")
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
+			return ' '
+		}
+		return r
+	}, reason)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
 	const maxRunes = 300
-	runes := []rune(reason)
+	runes := []rune(cleaned)
 	if len(runes) > maxRunes {
-		reason = string(runes[:maxRunes])
+		cleaned = string(runes[:maxRunes])
 	}
-	return reason
+	return cleaned
 }

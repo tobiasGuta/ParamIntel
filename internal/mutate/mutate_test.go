@@ -192,3 +192,82 @@ func TestJSONObjectParentsFindsObjectsButNotArrays(t *testing.T) {
 		t.Fatalf("parents=%v want=%v", parents, want)
 	}
 }
+
+func TestApplyRawQueryAndFormPreserveSemicolonsAndMalformedPairs(t *testing.T) {
+	qtmpl := model.RequestTemplate{
+		Method: "GET",
+		URL:    "https://example.test/api?filter=a;b&page=2&q=%zz",
+	}
+	qout, err := Apply(qtmpl, []model.Mutation{{Candidate: model.Candidate{Name: "debug", Location: model.LocationQuery}, Value: model.StringValue("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery := "https://example.test/api?filter=a;b&page=2&q=%zz&debug=x"
+	if qout.URL != wantQuery {
+		t.Fatalf("url=%q want=%q", qout.URL, wantQuery)
+	}
+
+	ftmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     "https://example.test/api",
+		Headers: http.Header{"Content-Type": []string{"application/x-www-form-urlencoded"}},
+		Body:    []byte("filter=a;b&mode=basic"),
+	}
+	fout, err := Apply(ftmpl, []model.Mutation{{Candidate: model.Candidate{Name: "debug", Location: model.LocationForm}, Value: model.StringValue("1")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(fout.Body) != "filter=a;b&mode=basic&debug=1" {
+		t.Fatalf("form=%q", fout.Body)
+	}
+}
+
+func TestApplyJSONPreservesHTMLCharsAndDottedKeys(t *testing.T) {
+	tmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     "https://example.test/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"meta.data":{"x":"<script>&"}}`),
+	}
+	parents := JSONObjectParents(tmpl.Body, 3)
+	sort.Strings(parents)
+	if !reflect.DeepEqual(parents, []string{"$", "$['meta.data']"}) {
+		t.Fatalf("parents=%v", parents)
+	}
+	out, err := Apply(tmpl, []model.Mutation{{
+		Candidate: model.Candidate{Name: "debug", Location: model.LocationJSON, JSONParent: "$['meta.data']"},
+		Value:     model.BoolValue(true),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out.Body), "<script>&") {
+		t.Fatalf("HTML characters were escaped: %s", out.Body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	meta := got["meta.data"].(map[string]any)
+	if meta["debug"] != true {
+		t.Fatalf("meta.data=%v", meta)
+	}
+}
+
+func TestApplyRejectsInvalidTypedProbeValues(t *testing.T) {
+	tmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     "https://example.test/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{}`),
+	}
+	for _, v := range []model.ProbeValue{
+		{Kind: "integer", Raw: "abc"},
+		{Kind: "boolean", Raw: "maybe"},
+		{Kind: "unknown", Raw: "1"},
+	} {
+		if _, err := Apply(tmpl, []model.Mutation{{Candidate: model.Candidate{Name: "x", Location: model.LocationJSON, JSONParent: "$"}, Value: v}}); err == nil {
+			t.Fatalf("expected error for invalid probe value %+v", v)
+		}
+	}
+}

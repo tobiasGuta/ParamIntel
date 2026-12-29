@@ -92,3 +92,18 @@ func TestSnapshotRecordsResponseFeaturesAndComparatorUsesStableStructure(t *test
 		t.Fatalf("stable HTML structure change was not promoted to evidence: %+v", got.Differences)
 	}
 }
+
+func TestJSONPathDottedAndMetadataKeysDoNotCollide(t *testing.T) {
+	dotted := Snapshot(200, nil, []byte(`{"a.b":1}`))
+	nested := Snapshot(200, nil, []byte(`{"a":{"b":1}}`))
+	if dotted.JSONPaths["$['a.b']"] != "n:1" {
+		t.Fatalf("dotted paths=%+v", dotted.JSONPaths)
+	}
+	if nested.JSONPaths["$.a.b"] != "n:1" {
+		t.Fatalf("nested paths=%+v", nested.JSONPaths)
+	}
+	meta := Snapshot(200, nil, []byte(`{"__keys":"literal"}`))
+	if meta.JSONPaths["$.__keys"] != "__keys" || meta.JSONPaths["$['__keys']"] != "s:literal" {
+		t.Fatalf("metadata collision: %+v", meta.JSONPaths)
+	}
+}

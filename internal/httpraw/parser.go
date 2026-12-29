@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/tobiasGuta/ParamIntel/internal/model"
@@ -43,6 +46,40 @@ func Parse(raw []byte, defaultScheme string) (model.RequestTemplate, error) {
 	}
 	body := new(bytes.Buffer)
 	_, _ = body.ReadFrom(r)
+	bodyBytes := body.Bytes()
+
+	if teValues := headers.Values("Transfer-Encoding"); len(teValues) > 0 {
+		chunked := false
+		for _, rawTE := range teValues {
+			for _, part := range strings.Split(rawTE, ",") {
+				te := strings.ToLower(strings.TrimSpace(part))
+				if te == "" {
+					continue
+				}
+				if te != "chunked" {
+					return model.RequestTemplate{}, fmt.Errorf("unsupported Transfer-Encoding %q", te)
+				}
+				chunked = true
+			}
+		}
+		if chunked {
+			decoded, err := io.ReadAll(httputil.NewChunkedReader(bytes.NewReader(bodyBytes)))
+			if err != nil {
+				return model.RequestTemplate{}, fmt.Errorf("decode chunked request body: %w", err)
+			}
+			bodyBytes = decoded
+			headers.Del("Transfer-Encoding")
+			headers.Del("Content-Length")
+		}
+	} else if clRaw := strings.TrimSpace(headers.Get("Content-Length")); clRaw != "" {
+		if cl, err := strconv.Atoi(clRaw); err == nil && cl >= 0 {
+			if len(bodyBytes) == cl+1 && bodyBytes[cl] == '\n' {
+				bodyBytes = bodyBytes[:cl]
+			} else if len(bodyBytes) == cl+2 && bodyBytes[cl] == '\r' && bodyBytes[cl+1] == '\n' {
+				bodyBytes = bodyBytes[:cl]
+			}
+		}
+	}
 
 	var finalURL string
 	if u, err := url.Parse(target); err == nil && u.IsAbs() {
@@ -54,5 +91,5 @@ func Parse(raw []byte, defaultScheme string) (model.RequestTemplate, error) {
 		}
 		finalURL = defaultScheme + "://" + host + target
 	}
-	return model.RequestTemplate{Method: method, URL: finalURL, Headers: headers, Body: body.Bytes()}, nil
+	return model.RequestTemplate{Method: method, URL: finalURL, Headers: headers, Body: bodyBytes}, nil
 }

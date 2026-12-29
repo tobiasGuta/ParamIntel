@@ -462,7 +462,6 @@ paths:
 components: {}
 `
 
-
 func TestAnalyzeBodylessGETUsesResponseSchemaWithoutAdmittingJSONCandidates(t *testing.T) {
 	doc, err := Parse([]byte(bodylessGetSpec))
 	if err != nil {

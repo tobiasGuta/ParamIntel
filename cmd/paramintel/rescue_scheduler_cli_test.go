@@ -97,7 +97,6 @@ func TestCLIEvidenceGuidedRescueUsesContextWithoutAI(t *testing.T) {
 	}
 }
 
-
 func TestCLIEvidenceGuidedRescueUsesCheapestBuiltInProfileFirst(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

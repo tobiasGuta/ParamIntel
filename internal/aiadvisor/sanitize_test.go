@@ -68,3 +68,35 @@ func TestBuildInputFormKeysOnly(t *testing.T) {
 		t.Fatalf("form values leaked: %s", b)
 	}
 }
+
+func TestBuildInputRedactsTokenLikePathSegmentsAndJSONParents(t *testing.T) {
+	tmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     "https://example.test/share/ab12cd34ef56ab12cd34ef56ab12cd34/invite/Xk9fQ2LmP0aZ/files",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"users":{"a@b.c":{},"ab12cd34ef56ab12cd34ef56ab12cd34":{},"profile":{}}}`),
+	}
+	input, err := BuildInput(tmpl, nil, []string{"auto"}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.Path != "/share/{value}/invite/{value}/files" {
+		t.Fatalf("path=%q", input.Path)
+	}
+	b, _ := json.Marshal(input)
+	text := string(b)
+	for _, secret := range []string{"ab12cd34ef56ab12cd34ef56ab12cd34", "Xk9fQ2LmP0aZ", "a@b.c"} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("sanitized input leaked %q: %s", secret, text)
+		}
+	}
+	foundUsers := false
+	for _, parent := range input.JSONParents {
+		if parent == "$.users" {
+			foundUsers = true
+		}
+	}
+	if !foundUsers {
+		t.Fatalf("expected $.users in JSONParents: %v", input.JSONParents)
+	}
+}

@@ -79,12 +79,12 @@ func TestBaselineStatusEvidenceSerialization(t *testing.T) {
 
 func TestCLIBaselineStatusEvidence(t *testing.T) {
 	tests := []struct {
-		name             string
-		token            string
-		expected         int
-		wantObserved     int
-		wantExpectation  string
-		wantFailure      bool
+		name            string
+		token           string
+		expected        int
+		wantObserved    int
+		wantExpectation string
+		wantFailure     bool
 	}{
 		{"valid token and expected 200", "lab-valid", 200, 200, statusExpectationMatched, false},
 		{"expired token and expected 401", "lab-expired", 401, 401, statusExpectationMatched, false},

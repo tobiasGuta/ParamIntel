@@ -21,8 +21,8 @@ jobs:
       matrix:
         libopenapi: ['v0.25.0', 'v0.42.0']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.26.11'
           cache: false
@@ -80,7 +80,7 @@ jobs:
           GOMEMLIMIT: 384MiB
         run: go test ./internal/schemaintel -run '^TestLibopenapiWatchRealWorld$' -count=1 -v -timeout=4m
       - name: Upload deterministic report snapshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: public-spec-${{ matrix.libopenapi }}
           path: internal/schemaintel/realworld-snapshot.json
@@ -92,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: public-spec-*
           path: comparison

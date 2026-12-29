@@ -1,8 +1,10 @@
 package responsefeatures
 
 import (
+	"bytes"
 	"net/http"
 	"testing"
+	"time"
 )
 
 func TestExtractNormalizesContentTypeAndCountsText(t *testing.T) {
@@ -89,5 +91,23 @@ func TestBinaryContentDoesNotProduceTextCounts(t *testing.T) {
 	got := Extract(headers, []byte{0x00, 0x01, 0x02, '\n', 'x'})
 	if got.LineCount != 0 || got.WordCount != 0 {
 		t.Fatalf("binary response unexpectedly got text counts: %+v", got)
+	}
+}
+
+func TestHTMLStructureLinearTimeOnHostileInput(t *testing.T) {
+	cases := []struct {
+		name string
+		body []byte
+	}{
+		{"unclosed open tags", bytes.Repeat([]byte("<a"), 1<<20)},
+		{"unclosed script tags", bytes.Repeat([]byte("<script>"), 256<<10)},
+		{"unclosed quote inside tags", append(bytes.Repeat([]byte("<a "), 64<<10), '"', '>')},
+	}
+	for _, tc := range cases {
+		start := time.Now()
+		_, _ = htmlStructure(tc.body)
+		if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+			t.Fatalf("%s took %v (>250ms)", tc.name, elapsed)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -48,11 +49,7 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 		if err != nil {
 			return model.RequestTemplate{}, err
 		}
-		q := u.Query()
-		for k, v := range query {
-			q.Set(k, v)
-		}
-		u.RawQuery = q.Encode()
+		u.RawQuery = appendRawFormOrQuery(u.RawQuery, query)
 		out.URL = u.String()
 	}
 
@@ -61,14 +58,7 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 		if !strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
 			return model.RequestTemplate{}, fmt.Errorf("form mutation requires application/x-www-form-urlencoded content type")
 		}
-		values, err := url.ParseQuery(string(out.Body))
-		if err != nil {
-			return model.RequestTemplate{}, fmt.Errorf("parse form body: %w", err)
-		}
-		for k, v := range form {
-			values.Set(k, v)
-		}
-		out.Body = []byte(values.Encode())
+		out.Body = []byte(appendRawFormOrQuery(string(out.Body), form))
 	}
 
 	if len(jsonMutations) > 0 {
@@ -113,28 +103,68 @@ func Apply(tmpl model.RequestTemplate, mutations []model.Mutation) (model.Reques
 			if err != nil {
 				return model.RequestTemplate{}, err
 			}
-			parent[m.Candidate.Name] = jsonValue(m.Value)
+			val, err := jsonValue(m.Value)
+			if err != nil {
+				return model.RequestTemplate{}, err
+			}
+			parent[m.Candidate.Name] = val
 		}
-		body, err := json.Marshal(obj)
-		if err != nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(obj); err != nil {
 			return model.RequestTemplate{}, err
 		}
-		out.Body = body
+		out.Body = bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	}
 
 	out.Headers.Del("Content-Length")
 	return out, nil
 }
 
+func appendRawFormOrQuery(raw string, additions map[string]string) string {
+	keys := make([]string, 0, len(additions))
+	for k := range additions {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var parts []string
+	if raw != "" {
+		for _, part := range strings.Split(raw, "&") {
+			if part == "" {
+				continue
+			}
+			rawKey := part
+			if eq := strings.IndexByte(part, '='); eq >= 0 {
+				rawKey = part[:eq]
+			}
+			key, err := url.QueryUnescape(rawKey)
+			if err != nil {
+				key = rawKey
+			}
+			if _, replaced := additions[key]; replaced {
+				continue
+			}
+			parts = append(parts, part)
+		}
+	}
+	for _, k := range keys {
+		parts = append(parts, url.QueryEscape(k)+"="+url.QueryEscape(additions[k]))
+	}
+	return strings.Join(parts, "&")
+}
+
 func resolveObject(root map[string]any, path string) (map[string]any, error) {
 	if path == "" || path == "$" {
 		return root, nil
 	}
-	if !strings.HasPrefix(path, "$.") {
-		return nil, fmt.Errorf("invalid JSON parent path %q", path)
+	segs, err := model.ParseJSONPath(path)
+	if err != nil {
+		return nil, err
 	}
 	cur := root
-	for _, part := range strings.Split(strings.TrimPrefix(path, "$."), ".") {
+	for _, part := range segs {
 		next, ok := cur[part].(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("JSON parent %q is not an object", path)
@@ -167,28 +197,33 @@ func createOneLevelObject(root map[string]any, path string) (map[string]any, err
 }
 
 func splitParentPath(path string) (string, string, error) {
-	if path == "" || path == "$" || !strings.HasPrefix(path, "$." ) {
+	parent, name, ok := model.ParentJSONPath(path)
+	if !ok {
 		return "", "", fmt.Errorf("invalid JSON scaffold path %q", path)
 	}
-	i := strings.LastIndex(path, ".")
-	if i <= 0 || i == len(path)-1 {
-		return "", "", fmt.Errorf("invalid JSON scaffold path %q", path)
-	}
-	return path[:i], path[i+1:], nil
+	return parent, name, nil
 }
 
-func jsonValue(v model.ProbeValue) any {
+func jsonValue(v model.ProbeValue) (any, error) {
 	switch v.Kind {
 	case "boolean":
-		b, _ := strconv.ParseBool(v.Raw)
-		return b
+		b, err := strconv.ParseBool(v.Raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid boolean probe value %q: %w", v.Raw, err)
+		}
+		return b, nil
 	case "integer":
-		i, _ := strconv.Atoi(v.Raw)
-		return i
+		i, err := strconv.ParseInt(v.Raw, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid integer probe value %q: %w", v.Raw, err)
+		}
+		return i, nil
 	case "null":
-		return nil
+		return nil, nil
+	case "string", "":
+		return v.Raw, nil
 	default:
-		return v.Raw
+		return nil, fmt.Errorf("unsupported JSON probe value kind %q", v.Kind)
 	}
 }
 
@@ -223,7 +258,7 @@ func walkParents(obj map[string]any, path string, depth, maxDepth int, out *[]st
 		if !ok {
 			continue
 		}
-		childPath := path + "." + k
+		childPath := model.JoinJSONPath(path, k)
 		*out = append(*out, childPath)
 		walkParents(child, childPath, depth+1, maxDepth, out)
 	}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -36,11 +38,11 @@ func main() {
 	var openAPIParseTimeout time.Duration
 	var openAPIMemoryMiB int
 	var openAPIUntrusted bool
-	var aiProviderName, aiModel, aiAPIKeyEnv, aiContextResponsePath string
+	var aiProviderName, aiModel, aiAPIKeyEnv, aiContextResponsePath, proxySpec, aiProxySpec string
 	var baselineN, expectedBaselineStatus, chunk, trials, jsonDepth, valueAwareBudget, aiCandidateBudget, aiValueBudget, aiValueCandidateBudget int
 	var timeout, delay, aiTimeout time.Duration
 	var minConf float64
-	var verbose, characterize, valueAware, allowStateChanging, showVersion, aiAdvisorEnabled, aiValueAdvisorEnabled, jsonScaffold bool
+	var verbose, characterize, valueAware, allowStateChanging, showVersion, aiAdvisorEnabled, aiValueAdvisorEnabled, jsonScaffold, force bool
 
 	flag.StringVar(&reqPath, "request", "", "raw HTTP request file (required)")
 	flag.StringVar(&wordPath, "wordlist", "", "optional parameter wordlist")
@@ -53,6 +55,9 @@ func main() {
 	flag.IntVar(&openAPIMemoryMiB, "openapi-memory-mib", defaultOpenAPIMemoryMiB, "Linux subprocess data/mmap memory limit in MiB (256 to 2048)")
 	flag.StringVar(&outPath, "output", "", "JSON output path; stdout if empty")
 	flag.StringVar(&scheme, "scheme", "https", "scheme for relative raw requests: http or https")
+	flag.StringVar(&proxySpec, "proxy", "", "optional HTTP/HTTPS/SOCKS5 proxy URL for target scan requests")
+	flag.StringVar(&aiProxySpec, "ai-proxy", "", "optional proxy URL for AI provider requests (empty connects directly, ignoring HTTP_PROXY/HTTPS_PROXY)")
+	flag.BoolVar(&force, "force", false, "continue probing a location even if the pre-flight random control changes the baseline")
 	flag.StringVar(&locationSpec, "locations", "auto", "discovery locations: auto or comma-separated query,form,json")
 	flag.IntVar(&baselineN, "baseline", 3, "number of baseline requests")
 	flag.IntVar(&expectedBaselineStatus, "expect-baseline-status", 0, "optional expected stable baseline HTTP status (100-599); stop before discovery if it differs")
@@ -96,9 +101,14 @@ func main() {
 		fatal(fmt.Errorf("-ai-value-advisor requires -value-aware=true and a positive -value-aware-budget"))
 	}
 	fatal(validateDelay(delay))
+	fatal(validateScanOptions(scheme, baselineN, chunk, trials, jsonDepth, minConf, timeout))
 	fatal(validateExpectedBaselineStatus(expectedBaselineStatus))
 	fatal(validateAIOptions(aiAdvisorEnabled, aiValueAdvisorEnabled, aiCandidateBudget, aiValueBudget, aiValueCandidateBudget, aiTimeout))
 	fatal(validateJSONScaffoldOptions(jsonScaffold, contextResponsePath))
+	targetTransport, err := buildTargetTransport(proxySpec, delay)
+	fatal(err)
+	aiTransport, err := buildAITransport(aiProxySpec)
+	fatal(err)
 	openAPIPolicy := openAPIIsolationPolicy{MaxBytes: openAPIMaxBytes, MemoryMiB: openAPIMemoryMiB, Timeout: openAPIParseTimeout}
 	fatal(openAPIPolicy.validate())
 	if openAPIUntrusted && strings.TrimSpace(openAPIPath) == "" {
@@ -173,7 +183,7 @@ func main() {
 			aiOverrideRaw, err = os.ReadFile(aiContextResponsePath)
 			fatal(err)
 		}
-		aiClient := &http.Client{Timeout: aiTimeout}
+		aiClient := &http.Client{Timeout: aiTimeout, Transport: aiTransport}
 		aiProvider, err = aiadvisor.NewProvider(aiadvisor.ProviderConfig{
 			Provider: aiProviderName,
 			APIKey:   apiKey,
@@ -183,9 +193,10 @@ func main() {
 		fatal(err)
 	}
 
+	requestCounter := httppolicy.NewCountingTransport(targetTransport)
 	client := &http.Client{
 		Timeout:       timeout,
-		Transport:     httppolicy.NewPacedTransport(http.DefaultTransport, delay),
+		Transport:     requestCounter,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	profile, baselineSnapshot, err := baseline.BuildWithSnapshot(ctx, client, tmpl, baselineN)
@@ -237,14 +248,14 @@ func main() {
 				}
 			}
 			fmt.Printf("[*] OpenAPI candidate intelligence\n")
-			fmt.Printf("    version: %s\n", openAPIReport.OpenAPIVersion)
-			fmt.Printf("    operation: %s %s\n", openAPIReport.Operation.Method, openAPIReport.Operation.SpecPath)
+			fmt.Printf("    version: %s\n", model.SafeTerminal(openAPIReport.OpenAPIVersion))
+			fmt.Printf("    operation: %s %s\n", model.SafeTerminal(openAPIReport.Operation.Method), model.SafeTerminal(openAPIReport.Operation.SpecPath))
 			if openAPIReport.RequestMediaType == "" {
 				fmt.Printf("    request media type: <none> (bodyless request)\n")
 			} else {
-				fmt.Printf("    request media type: %s\n", openAPIReport.RequestMediaType)
+				fmt.Printf("    request media type: %s\n", model.SafeTerminal(openAPIReport.RequestMediaType))
 			}
-			fmt.Printf("    response: %s %s\n", openAPIReport.ResponseStatusKey, openAPIReport.ResponseMediaType)
+			fmt.Printf("    response: %s %s\n", model.SafeTerminal(openAPIReport.ResponseStatusKey), model.SafeTerminal(openAPIReport.ResponseMediaType))
 			fmt.Printf("    response-only descriptors: %d\n", len(openAPIReport.Candidates))
 			fmt.Printf("    existing-parent candidates admitted: %d\n", len(openAPICandidates))
 			fmt.Printf("    scaffold descriptors withheld in Slice 2: %d\n", scaffoldable)
@@ -326,15 +337,15 @@ func main() {
 			aiValueSummary.SuggestedValues += result.SuggestedCount
 			aiValueSummary.AcceptedValues += result.AcceptedCount
 			if verbose {
-				fmt.Printf("[*] AI Semantic Value Advisor: %s (%s)\n", candidate.Name, candidate.Location)
+				fmt.Printf("[*] AI Semantic Value Advisor: %s (%s)\n", model.SafeTerminal(candidate.Name), model.SafeTerminal(candidate.Location))
 				fmt.Printf("    local relevance: %d\n", aiadvisor.ValueCandidateRelevance(advisorInput, valueCandidate))
 				fmt.Printf("    semantic hints: %d\n", len(valueInput.SemanticHints))
 				fmt.Printf("    suggested values: %d\n", result.SuggestedCount)
 				fmt.Printf("    accepted value hypotheses: %d\n", result.AcceptedCount)
 				for _, item := range result.Audit {
-					fmt.Printf("    value hypothesis: %q kind=%s priority=%d admission=%s", item.Value, item.Kind, item.Priority, item.Admission)
+					fmt.Printf("    value hypothesis: %q kind=%s priority=%d admission=%s", item.Value, model.SafeTerminal(item.Kind), item.Priority, model.SafeTerminal(item.Admission))
 					if item.RejectionReason != "" {
-						fmt.Printf(" rejection=%s", item.RejectionReason)
+						fmt.Printf(" rejection=%s", model.SafeTerminal(item.RejectionReason))
 					}
 					fmt.Printf("\n")
 				}
@@ -363,6 +374,8 @@ func main() {
 		MinConfidence:          minConf,
 		Verbose:                verbose,
 		Logf:                   func(format string, args ...any) { fmt.Printf(format, args...) },
+		Warnf:                  func(format string, args ...any) { fmt.Fprintf(os.Stderr, format, args...) },
+		PreflightControl:       !force,
 		Locations:              locations,
 		MaxJSONDepth:           jsonDepth,
 		Characterize:           characterize,
@@ -416,8 +429,9 @@ func main() {
 
 	report := model.ScanReport{
 		Version:        version,
-		Target:         tmpl.URL,
+		Target:         model.RedactURL(tmpl.URL),
 		Method:         tmpl.Method,
+		RequestsTotal:  requestCounter.Count(),
 		Baseline:       buildBaselineSummary(profile, expectedBaselineStatus),
 		AIAdvisor:      aiSummary,
 		AIValueAdvisor: aiValueSummary,
@@ -440,6 +454,83 @@ func validateDelay(delay time.Duration) error {
 		return fmt.Errorf("-delay must be 0 or greater")
 	}
 	return nil
+}
+
+func validateScanOptions(scheme string, baselineN, chunk, trials, jsonDepth int, minConf float64, timeout time.Duration) error {
+	s := strings.ToLower(strings.TrimSpace(scheme))
+	if s != "http" && s != "https" {
+		return fmt.Errorf("-scheme must be http or https")
+	}
+	if baselineN < 2 {
+		return fmt.Errorf("-baseline must be 2 or greater")
+	}
+	if chunk < 1 {
+		return fmt.Errorf("-chunk must be 1 or greater")
+	}
+	if trials < 2 {
+		return fmt.Errorf("-trials must be 2 or greater")
+	}
+	if jsonDepth < 1 {
+		return fmt.Errorf("-json-depth must be 1 or greater")
+	}
+	if math.IsNaN(minConf) || math.IsInf(minConf, 0) || minConf <= 0 || minConf > 1 {
+		return fmt.Errorf("-min-confidence must be greater than 0 and at most 1")
+	}
+	if timeout <= 0 {
+		return fmt.Errorf("-timeout must be greater than zero")
+	}
+	return nil
+}
+
+func parseProxyURL(raw string, flagName string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s URL: %w", flagName, err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("invalid %s scheme %q; use http, https, socks5, or socks5h", flagName, u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, fmt.Errorf("invalid %s URL: missing host", flagName)
+	}
+	return u, nil
+}
+
+func cloneDefaultTransport() *http.Transport {
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		return dt.Clone()
+	}
+	return &http.Transport{}
+}
+
+func buildTargetTransport(proxySpec string, delay time.Duration) (http.RoundTripper, error) {
+	tr := cloneDefaultTransport()
+	if strings.TrimSpace(proxySpec) != "" {
+		u, err := parseProxyURL(proxySpec, "-proxy")
+		if err != nil {
+			return nil, err
+		}
+		tr.Proxy = http.ProxyURL(u)
+	}
+	return httppolicy.NewPacedTransport(tr, delay), nil
+}
+
+func buildAITransport(proxySpec string) (http.RoundTripper, error) {
+	tr := cloneDefaultTransport()
+	if strings.TrimSpace(proxySpec) != "" {
+		u, err := parseProxyURL(proxySpec, "-ai-proxy")
+		if err != nil {
+			return nil, err
+		}
+		tr.Proxy = http.ProxyURL(u)
+	} else {
+		// Do not send AI provider credentials or prompts through an ambient
+		// target-inspection proxy (HTTP_PROXY/HTTPS_PROXY) unless requested.
+		tr.Proxy = nil
+	}
+	return tr, nil
 }
 
 func validateAIOptions(candidateEnabled, valueEnabled bool, candidateBudget, valueBudget, valueCandidateBudget int, timeout time.Duration) error {
@@ -509,7 +600,7 @@ func methodMayChangeState(method string) bool {
 
 func fatal(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", model.SafeTerminal(model.RedactURLError(err).Error()))
 		os.Exit(1)
 	}
 }

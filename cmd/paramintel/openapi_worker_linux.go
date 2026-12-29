@@ -32,7 +32,7 @@ func requireMmapDataLimitSupport() error {
 	major, err1 := strconv.Atoi(parts[0])
 	minor, err2 := strconv.Atoi(parts[1])
 	if err1 != nil || err2 != nil || major < 4 || (major == 4 && minor < 7) {
-		return fmt.Errorf("Linux 4.7+ is required for RLIMIT_DATA mmap protection (running %q)", string(release))
+		return fmt.Errorf("linux 4.7+ is required for RLIMIT_DATA mmap protection (running %q)", string(release))
 	}
 	return nil
 }

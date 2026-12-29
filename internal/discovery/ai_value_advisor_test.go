@@ -112,7 +112,6 @@ func TestAIValueAdvisorNotCalledWhenDeterministicValueSucceeds(t *testing.T) {
 	}
 }
 
-
 func TestAIValueAdvisorPrioritizesHighSignalCandidateBeforeBudgetIsSpent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -132,10 +131,10 @@ func TestAIValueAdvisorPrioritizesHighSignalCandidateBeforeBudgetIsSpent(t *test
 
 	var called []string
 	engine := Engine{Client: srv.Client(), Config: Config{
-		ChunkSize:        4,
-		Trials:           3,
-		MinConfidence:    .60,
-		Locations:        []string{model.LocationQuery},
+		ChunkSize:            4,
+		Trials:               3,
+		MinConfidence:        .60,
+		Locations:            []string{model.LocationQuery},
 		ValueAware:           true,
 		ValueAwareBudget:     8,
 		EvidenceGuidedRescue: true,
@@ -169,7 +168,6 @@ func TestAIValueAdvisorPrioritizesHighSignalCandidateBeforeBudgetIsSpent(t *test
 	}
 }
 
-
 func TestAIValueAuditReportsOnlyActualProviderQuery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -187,13 +185,13 @@ func TestAIValueAuditReportsOnlyActualProviderQuery(t *testing.T) {
 	invocations := 0
 	var audits []model.RescueCandidateAudit
 	engine := Engine{Client: srv.Client(), Config: Config{
-		ChunkSize:             4,
-		Trials:                3,
-		MinConfidence:         .60,
-		Locations:             []string{model.LocationQuery},
-		ValueAware:            true,
-		ValueAwareBudget:      16,
-		EvidenceGuidedRescue:  true,
+		ChunkSize:            4,
+		Trials:               3,
+		MinConfidence:        .60,
+		Locations:            []string{model.LocationQuery},
+		ValueAware:           true,
+		ValueAwareBudget:     16,
+		EvidenceGuidedRescue: true,
 		SemanticValuePriority: func(candidate model.Candidate) int {
 			if candidate.Name == "role" {
 				return 100

@@ -30,13 +30,13 @@ func TestEvidenceGuidedRescueStopsBeforeUnverifiableTail(t *testing.T) {
 
 	var audits []model.RescueCandidateAudit
 	engine := Engine{Client: srv.Client(), Config: Config{
-		Trials:                3,
-		MinConfidence:         .60,
-		Locations:             []string{model.LocationQuery},
-		Characterize:          false,
-		ValueAware:            true,
-		ValueAwareBudget:      8,
-		EvidenceGuidedRescue:  true,
+		Trials:               3,
+		MinConfidence:        .60,
+		Locations:            []string{model.LocationQuery},
+		Characterize:         false,
+		ValueAware:           true,
+		ValueAwareBudget:     8,
+		EvidenceGuidedRescue: true,
 		RescueAuditObserver: func(audit model.RescueCandidateAudit) {
 			audits = append(audits, audit)
 		},

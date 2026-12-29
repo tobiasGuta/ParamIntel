@@ -126,11 +126,11 @@ func TestEvidenceGuidedRescueSpendsBudgetOnApplicationEvidenceBeforeAI(t *testin
 	}
 
 	engine := Engine{Client: srv.Client(), Config: Config{
-		ChunkSize:        4,
-		Trials:           3,
-		MinConfidence:    .60,
-		Locations:        []string{model.LocationQuery},
-		Characterize:     false,
+		ChunkSize:            4,
+		Trials:               3,
+		MinConfidence:        .60,
+		Locations:            []string{model.LocationQuery},
+		Characterize:         false,
 		ValueAware:           true,
 		ValueAwareBudget:     8,
 		EvidenceGuidedRescue: true,
@@ -147,7 +147,6 @@ func TestEvidenceGuidedRescueSpendsBudgetOnApplicationEvidenceBeforeAI(t *testin
 		t.Fatalf("application-backed candidate did not receive rescue budget first: %+v", results[0])
 	}
 }
-
 
 func TestRescueRankPrefersCheaperScreenWithinEqualEvidence(t *testing.T) {
 	sortCandidate := model.Candidate{Name: "sort", Location: model.LocationQuery}

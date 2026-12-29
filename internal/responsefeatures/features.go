@@ -93,14 +93,20 @@ func countLines(body []byte) int {
 	return lines
 }
 
+const maxHTMLStructureBytes = 512 << 10
+
 // htmlStructure hashes only normalized tag boundaries. Text, comments,
 // attribute names/values, and raw script/style/textarea/title contents are
 // deliberately excluded so rotating application data does not alter the
 // structural fingerprint.
 func htmlStructure(body []byte) (string, int) {
+	if len(body) > maxHTMLStructureBytes {
+		body = body[:maxHTMLStructureBytes]
+	}
 	lower := bytes.ToLower(body)
 	h := sha256.New()
 	elements := 0
+	noClose := map[string]bool{}
 
 	for i := 0; i < len(body); {
 		rel := bytes.IndexByte(body[i:], '<')
@@ -118,7 +124,10 @@ func htmlStructure(body []byte) (string, int) {
 			continue
 		}
 
-		tag, ok := parseTag(body, i)
+		tag, ok, unterminated := parseTag(body, i)
+		if unterminated {
+			break
+		}
 		if !ok {
 			i++
 			continue
@@ -136,17 +145,23 @@ func htmlStructure(body []byte) (string, int) {
 		_, _ = h.Write([]byte("<" + tag.name + ">"))
 		elements++
 
-		if !isRawTextElement(tag.name) {
+		if !isRawTextElement(tag.name) || noClose[tag.name] {
 			continue
 		}
 		needle := []byte("</" + tag.name)
 		relClose := bytes.Index(lower[i:], needle)
 		if relClose < 0 {
+			noClose[tag.name] = true
 			continue
 		}
 		closeStart := i + relClose
-		closeTag, ok := parseTag(body, closeStart)
+		closeTag, ok, closeUnterminated := parseTag(body, closeStart)
+		if closeUnterminated {
+			noClose[tag.name] = true
+			continue
+		}
 		if !ok || !closeTag.closing || closeTag.name != tag.name {
+			noClose[tag.name] = true
 			continue
 		}
 		_, _ = h.Write([]byte("</" + tag.name + ">"))
@@ -166,21 +181,24 @@ type parsedTag struct {
 	end         int
 }
 
-func parseTag(body []byte, start int) (parsedTag, bool) {
+func parseTag(body []byte, start int) (parsedTag, bool, bool) {
 	if start < 0 || start >= len(body) || body[start] != '<' {
-		return parsedTag{}, false
+		return parsedTag{}, false, false
 	}
 	p := start + 1
 	for p < len(body) && isSpace(body[p]) {
 		p++
 	}
 	if p >= len(body) {
-		return parsedTag{}, false
+		return parsedTag{}, false, true
 	}
 
 	if body[p] == '!' || body[p] == '?' {
 		end, ok := tagEnd(body, p+1)
-		return parsedTag{declaration: true, end: end}, ok
+		if !ok {
+			return parsedTag{}, false, true
+		}
+		return parsedTag{declaration: true, end: end}, true, false
 	}
 
 	closing := false
@@ -191,19 +209,23 @@ func parseTag(body []byte, start int) (parsedTag, bool) {
 			p++
 		}
 	}
+	if p >= len(body) {
+		return parsedTag{}, false, true
+	}
+	first := body[p]
+	if !(first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z') {
+		return parsedTag{}, false, false
+	}
 	nameStart := p
 	for p < len(body) && isTagNameByte(body[p]) {
 		p++
 	}
-	if p == nameStart {
-		return parsedTag{}, false
-	}
 	name := strings.ToLower(string(body[nameStart:p]))
 	end, ok := tagEnd(body, p)
 	if !ok {
-		return parsedTag{}, false
+		return parsedTag{}, false, true
 	}
-	return parsedTag{name: name, closing: closing, end: end}, true
+	return parsedTag{name: name, closing: closing, end: end}, true, false
 }
 
 func tagEnd(body []byte, start int) (int, bool) {

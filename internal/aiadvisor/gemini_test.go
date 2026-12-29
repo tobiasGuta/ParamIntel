@@ -125,7 +125,6 @@ func TestDefaultAPIKeyEnv(t *testing.T) {
 	}
 }
 
-
 func TestGeminiProviderSemanticValueRequestAndResponse(t *testing.T) {
 	var seen map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +136,7 @@ func TestGeminiProviderSemanticValueRequestAndResponse(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": "completed",
 			"steps": []any{map[string]any{
-				"type": "model_output",
+				"type":    "model_output",
 				"content": []any{map[string]any{"type": "text", "text": structured}},
 			}},
 		})

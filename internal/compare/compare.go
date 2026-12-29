@@ -298,7 +298,13 @@ func walkJSON(path string, v any, out map[string]string) {
 		sort.Strings(keys)
 		out[path+".__keys"] = stringsJoin(keys, ",")
 		for _, k := range keys {
-			walkJSON(path+"."+k, x[k], out)
+			var childPath string
+			if k == "__keys" || k == "__len" {
+				childPath = path + "['" + k + "']"
+			} else {
+				childPath = model.JoinJSONPath(path, k)
+			}
+			walkJSON(childPath, x[k], out)
 		}
 	case []any:
 		out[path+".__len"] = strconv.Itoa(len(x))

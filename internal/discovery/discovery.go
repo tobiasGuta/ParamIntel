@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tobiasGuta/ParamIntel/internal/compare"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
 	"github.com/tobiasGuta/ParamIntel/internal/semantics"
 )
@@ -26,27 +27,29 @@ type Config struct {
 	// A stable expected 2xx enables bounded authentication-like status
 	// rechecks during discovery; zero leaves legacy behavior unchanged.
 	ExpectedBaselineStatus int
-	ChunkSize            int
-	Trials               int
-	MinConfidence        float64
-	Verbose              bool
-	Logf                 func(format string, args ...any)
-	Locations            []string
-	MaxJSONDepth         int
-	Characterize         bool
-	ValueAware           bool
-	ValueAwareBudget     int
-	EvidenceGuidedRescue bool
-	SemanticValueAdvisor  SemanticValueAdvisor
-	SemanticValuePriority SemanticValuePriority
-	RescuePlanObserver    RescuePlanObserver
-	RescueAuditObserver   RescueAuditObserver
-	JSONScaffold          bool
+	ChunkSize              int
+	Trials                 int
+	MinConfidence          float64
+	Verbose                bool
+	Logf                   func(format string, args ...any)
+	Warnf                  func(format string, args ...any)
+	PreflightControl       bool
+	Locations              []string
+	MaxJSONDepth           int
+	Characterize           bool
+	ValueAware             bool
+	ValueAwareBudget       int
+	EvidenceGuidedRescue   bool
+	SemanticValueAdvisor   SemanticValueAdvisor
+	SemanticValuePriority  SemanticValuePriority
+	RescuePlanObserver     RescuePlanObserver
+	RescueAuditObserver    RescueAuditObserver
+	JSONScaffold           bool
 }
 
 type Engine struct {
-	Client *http.Client
-	Config Config
+	Client      *http.Client
+	Config      Config
 	driftBudget *driftRecheckBudget
 }
 
@@ -91,6 +94,44 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 	if cfg.ExpectedBaselineStatus >= 200 && cfg.ExpectedBaselineStatus <= 299 &&
 		profile.StatusStable && profile.StatusCode == cfg.ExpectedBaselineStatus {
 		e.driftBudget = &driftRecheckBudget{remaining: driftMaxRecheckRequests}
+	}
+	if cfg.PreflightControl && len(targets) > 0 {
+		noisy := map[string]bool{}
+		for _, loc := range targetLocations(targets) {
+			ctrlTok, err := token()
+			if err != nil {
+				return nil, err
+			}
+			valTok, err := token()
+			if err != nil {
+				return nil, err
+			}
+			control := model.Candidate{Name: "zz_pi_" + ctrlTok, Location: loc}
+			if loc == model.LocationJSON {
+				control.JSONParent = "$"
+			}
+			s, err := e.sendProbe(ctx, tmpl, profile, []model.Mutation{e.mutation(control, model.StringValue(valTok))})
+			if err != nil {
+				return nil, err
+			}
+			if compare.AgainstBaseline(profile, s).Meaningful {
+				noisy[loc] = true
+				msg := "[!] Pre-flight control for location %s changed the baseline response (random negative control reproduced candidate behavior); skipping %s to avoid request amplification (rerun with -force to override)\n"
+				e.warnf(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
+				e.verbosef(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
+			}
+		}
+		if len(noisy) > 0 {
+			filtered := make([]model.Candidate, 0, len(targets))
+			for _, candidate := range targets {
+				if noisy[candidate.Location] {
+					continue
+				}
+				filtered = append(filtered, candidate)
+			}
+			targets = filtered
+			groups = groupTargets(targets, cfg.ChunkSize)
+		}
 	}
 	e.verbosef("[*] Active locations: %s\n", strings.Join(targetLocations(targets), ","))
 	if len(admittedSeeds) > 0 {
@@ -216,7 +257,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 					rank.SourcePriority,
 					rank.ContextRelevance,
 					rank.EstimatedScreenCost,
-					rank.auditReason(),
+					model.SafeTerminal(rank.auditReason()),
 				)
 			}
 		}
@@ -356,11 +397,11 @@ func (e Engine) logVerification(r model.ParameterResult, accepted bool, minConfi
 	if r.JSONPath != "" {
 		label = r.JSONPath
 	}
-	e.verbosef("%s %s (%s)\n", prefix, label, r.Location)
+	e.verbosef("%s %s (%s)\n", prefix, model.SafeTerminal(label), model.SafeTerminal(r.Location))
 	for _, source := range r.CandidateSources {
-		e.verbosef("    source: %s %s", source.Source, source.Path)
+		e.verbosef("    source: %s %s", model.SafeTerminal(source.Source), model.SafeTerminal(source.Path))
 		if source.ObservedType != "" {
-			e.verbosef(" (observed %s)", source.ObservedType)
+			e.verbosef(" (observed %s)", model.SafeTerminal(source.ObservedType))
 		}
 		e.verbosef("\n")
 	}
@@ -378,7 +419,7 @@ func (e Engine) logVerification(r model.ParameterResult, accepted bool, minConfi
 	if accepted {
 		e.verbosef("    accepted: confidence meets %.0f%% threshold\n", minConfidence*100)
 		if r.InferredType != "" && r.TypeConfidence != nil {
-			e.verbosef("    inferred type: %s (%.0f%%; %s)\n", r.InferredType, float64(*r.TypeConfidence)*100, r.TypeEvidence)
+			e.verbosef("    inferred type: %s (%.0f%%; %s)\n", model.SafeTerminal(r.InferredType), float64(*r.TypeConfidence)*100, model.SafeTerminal(r.TypeEvidence))
 		}
 		return
 	}
@@ -396,6 +437,13 @@ func (e Engine) verbosef(format string, args ...any) {
 	e.Config.Logf(format, args...)
 }
 
+func (e Engine) warnf(format string, args ...any) {
+	if e.Config.Warnf == nil {
+		return
+	}
+	e.Config.Warnf(format, args...)
+}
+
 func upperLabel(label string) string {
 	switch label {
 	case "high":
@@ -409,7 +457,7 @@ func upperLabel(label string) string {
 
 func fmtCandidate(c model.Candidate) string {
 	if c.JSONPath() != "" {
-		return c.JSONPath()
+		return model.SafeTerminal(c.JSONPath())
 	}
-	return fmt.Sprintf("%s:%s", c.Location, c.Name)
+	return fmt.Sprintf("%s:%s", model.SafeTerminal(c.Location), model.SafeTerminal(c.Name))
 }

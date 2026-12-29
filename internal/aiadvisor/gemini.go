@@ -29,7 +29,7 @@ type GeminiProvider struct {
 
 func NewGeminiProvider(cfg GeminiConfig) (*GeminiProvider, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
-		return nil, fmt.Errorf("Gemini API key is empty")
+		return nil, fmt.Errorf("gemini API key is empty")
 	}
 	modelName := strings.TrimSpace(cfg.Model)
 	if modelName == "" {
@@ -56,7 +56,7 @@ func (p *GeminiProvider) Model() string { return p.model }
 
 func (p *GeminiProvider) Suggest(ctx context.Context, input Input, limit int) ([]Suggestion, error) {
 	if limit <= 0 {
-		return nil, fmt.Errorf("Gemini suggestion limit must be greater than zero")
+		return nil, fmt.Errorf("gemini suggestion limit must be greater than zero")
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
@@ -92,7 +92,7 @@ func (p *GeminiProvider) Suggest(ctx context.Context, input Input, limit int) ([
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Gemini request: %w", err)
+		return nil, fmt.Errorf("gemini request: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -102,7 +102,7 @@ func (p *GeminiProvider) Suggest(ctx context.Context, input Input, limit int) ([
 		return nil, fmt.Errorf("read Gemini response: %w", err)
 	}
 	if len(responseBody) > maxResponseBytes {
-		return nil, fmt.Errorf("Gemini response exceeded %d bytes", maxResponseBytes)
+		return nil, fmt.Errorf("gemini response exceeded %d bytes", maxResponseBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, geminiHTTPError(resp.StatusCode, responseBody)
@@ -113,11 +113,11 @@ func (p *GeminiProvider) Suggest(ctx context.Context, input Input, limit int) ([
 		return nil, fmt.Errorf("decode Gemini response: %w", err)
 	}
 	if interaction.Status != "" && interaction.Status != "completed" {
-		return nil, fmt.Errorf("Gemini interaction status %q", interaction.Status)
+		return nil, fmt.Errorf("gemini interaction status %q", interaction.Status)
 	}
 	text := interactionModelText(interaction)
 	if text == "" {
-		return nil, fmt.Errorf("Gemini response contained no model text")
+		return nil, fmt.Errorf("gemini response contained no model text")
 	}
 	var decoded struct {
 		Candidates []Suggestion `json:"candidates"`
@@ -131,10 +131,9 @@ func (p *GeminiProvider) Suggest(ctx context.Context, input Input, limit int) ([
 	return decoded.Candidates, nil
 }
 
-
 func (p *GeminiProvider) SuggestValues(ctx context.Context, input ValueInput, limit int) ([]ValueSuggestion, error) {
 	if limit <= 0 {
-		return nil, fmt.Errorf("Gemini value suggestion limit must be greater than zero")
+		return nil, fmt.Errorf("gemini value suggestion limit must be greater than zero")
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
@@ -167,7 +166,7 @@ func (p *GeminiProvider) SuggestValues(ctx context.Context, input ValueInput, li
 	req.Header.Set("x-goog-api-key", p.apiKey)
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Gemini value request: %w", err)
+		return nil, fmt.Errorf("gemini value request: %w", err)
 	}
 	defer resp.Body.Close()
 	const maxResponseBytes = 1 << 20
@@ -176,7 +175,7 @@ func (p *GeminiProvider) SuggestValues(ctx context.Context, input ValueInput, li
 		return nil, fmt.Errorf("read Gemini value response: %w", err)
 	}
 	if len(responseBody) > maxResponseBytes {
-		return nil, fmt.Errorf("Gemini response exceeded %d bytes", maxResponseBytes)
+		return nil, fmt.Errorf("gemini response exceeded %d bytes", maxResponseBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, geminiHTTPError(resp.StatusCode, responseBody)
@@ -186,11 +185,11 @@ func (p *GeminiProvider) SuggestValues(ctx context.Context, input ValueInput, li
 		return nil, fmt.Errorf("decode Gemini value response: %w", err)
 	}
 	if interaction.Status != "" && interaction.Status != "completed" {
-		return nil, fmt.Errorf("Gemini interaction status %q", interaction.Status)
+		return nil, fmt.Errorf("gemini interaction status %q", interaction.Status)
 	}
 	text := interactionModelText(interaction)
 	if text == "" {
-		return nil, fmt.Errorf("Gemini value response contained no model text")
+		return nil, fmt.Errorf("gemini value response contained no model text")
 	}
 	var decoded struct {
 		Values []ValueSuggestion `json:"values"`
@@ -208,7 +207,7 @@ const geminiValueSystemInstruction = `You are ParamIntel's Semantic Value Adviso
 
 func geminiValueResponseFormat() map[string]any {
 	return map[string]any{
-		"type": "text",
+		"type":      "text",
 		"mime_type": "application/json",
 		"schema": map[string]any{
 			"type": "object",
@@ -218,9 +217,9 @@ func geminiValueResponseFormat() map[string]any {
 					"items": map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"value": map[string]any{"type": "string"},
-							"kind": map[string]any{"type": "string"},
-							"reason": map[string]any{"type": "string"},
+							"value":    map[string]any{"type": "string"},
+							"kind":     map[string]any{"type": "string"},
+							"reason":   map[string]any{"type": "string"},
 							"priority": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 						},
 						"required": []string{"value", "kind", "reason", "priority"},
@@ -312,7 +311,7 @@ func geminiHTTPError(status int, body []byte) error {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &decoded); err == nil && strings.TrimSpace(decoded.Error.Message) != "" {
-		return fmt.Errorf("Gemini API HTTP %d: %s", status, boundedReason(decoded.Error.Message))
+		return fmt.Errorf("gemini API HTTP %d: %s", status, boundedReason(decoded.Error.Message))
 	}
-	return fmt.Errorf("Gemini API HTTP %d", status)
+	return fmt.Errorf("gemini API HTTP %d", status)
 }

@@ -12,12 +12,12 @@ import (
 )
 
 type rescueEvalResult struct {
-	Found         []string
-	RequestsUsed  int
-	MissRequests  int
-	VerifiedCost  int
-	Attempted     []string
-	Deferred      int
+	Found        []string
+	RequestsUsed int
+	MissRequests int
+	VerifiedCost int
+	Attempted    []string
+	Deferred     int
 }
 
 func runRescueEval(
@@ -200,7 +200,6 @@ func TestV011RescueEvaluationApplicationEvidenceRemainsAheadOfAI(t *testing.T) {
 	}
 	t.Logf("application vs AI: legacy=%+v guided=%+v", legacy, guided)
 }
-
 
 func TestV011RescueEvaluationNoSignalDoesNotFakeSavings(t *testing.T) {
 	handler := func(w http.ResponseWriter, r *http.Request) {

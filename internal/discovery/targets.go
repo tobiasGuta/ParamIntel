@@ -1,8 +1,11 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -11,10 +14,6 @@ import (
 	"github.com/tobiasGuta/ParamIntel/internal/mutate"
 )
 
-func buildTargets(tmpl model.RequestTemplate, words, locations []string, maxJSONDepth int) ([]model.Candidate, error) {
-	return buildTargetsWithSeeds(tmpl, words, locations, maxJSONDepth, nil)
-}
-
 func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string, maxJSONDepth int, seeds []model.Candidate) ([]model.Candidate, error) {
 	active := activeLocations(tmpl, locations, maxJSONDepth)
 	activeSet := make(map[string]struct{}, len(active))
@@ -22,6 +21,7 @@ func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string
 		activeSet[location] = struct{}{}
 	}
 
+	existing := existingTargetKeys(tmpl, maxJSONDepth)
 	var out []model.Candidate
 	seen := map[string]struct{}{}
 
@@ -32,6 +32,9 @@ func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string
 		if _, ok := activeSet[seed.Location]; !ok {
 			continue
 		}
+		if _, ok := existing[candidateKey(seed)]; ok {
+			continue
+		}
 		appendCandidate(&out, seen, seed)
 	}
 
@@ -39,7 +42,11 @@ func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string
 		switch location {
 		case model.LocationQuery, model.LocationForm:
 			for _, word := range words {
-				appendCandidate(&out, seen, model.Candidate{Name: word, Location: location})
+				candidate := model.Candidate{Name: word, Location: location}
+				if _, ok := existing[candidateKey(candidate)]; ok {
+					continue
+				}
+				appendCandidate(&out, seen, candidate)
 			}
 		case model.LocationJSON:
 			parents := mutate.JSONObjectParents(tmpl.Body, maxJSONDepth)
@@ -48,7 +55,11 @@ func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string
 			}
 			for _, parent := range parents {
 				for _, word := range words {
-					appendCandidate(&out, seen, model.Candidate{Name: word, Location: model.LocationJSON, JSONParent: parent})
+					candidate := model.Candidate{Name: word, Location: model.LocationJSON, JSONParent: parent}
+					if _, ok := existing[candidateKey(candidate)]; ok {
+						continue
+					}
+					appendCandidate(&out, seen, candidate)
 				}
 			}
 		default:
@@ -56,6 +67,44 @@ func buildTargetsWithSeeds(tmpl model.RequestTemplate, words, locations []string
 		}
 	}
 	return out, nil
+}
+
+func existingTargetKeys(tmpl model.RequestTemplate, maxJSONDepth int) map[string]struct{} {
+	existing := map[string]struct{}{}
+	if u, err := url.Parse(tmpl.URL); err == nil {
+		for _, k := range model.ExtractRawQueryKeys(u.RawQuery) {
+			existing[candidateKey(model.Candidate{Name: k, Location: model.LocationQuery})] = struct{}{}
+		}
+	}
+	ct := strings.ToLower(tmpl.Headers.Get("Content-Type"))
+	if strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+		for _, k := range model.ExtractRawQueryKeys(string(tmpl.Body)) {
+			existing[candidateKey(model.Candidate{Name: k, Location: model.LocationForm})] = struct{}{}
+		}
+	}
+	if len(bytes.TrimSpace(tmpl.Body)) > 0 {
+		if maxJSONDepth <= 0 {
+			maxJSONDepth = 3
+		}
+		var root any
+		dec := json.NewDecoder(bytes.NewReader(tmpl.Body))
+		dec.UseNumber()
+		if err := dec.Decode(&root); err == nil {
+			if obj, ok := root.(map[string]any); ok {
+				collectExistingJSONTargets(obj, "$", 0, maxJSONDepth, existing)
+			}
+		}
+	}
+	return existing
+}
+
+func collectExistingJSONTargets(obj map[string]any, parent string, depth, maxDepth int, out map[string]struct{}) {
+	for k, v := range obj {
+		out[candidateKey(model.Candidate{Name: k, Location: model.LocationJSON, JSONParent: parent})] = struct{}{}
+		if child, ok := v.(map[string]any); ok && depth < maxDepth {
+			collectExistingJSONTargets(child, model.JoinJSONPath(parent, k), depth+1, maxDepth, out)
+		}
+	}
 }
 
 func activeLocations(tmpl model.RequestTemplate, locations []string, maxJSONDepth int) []string {

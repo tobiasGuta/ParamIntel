@@ -6,6 +6,10 @@ package confidence
 // candidate behavior, divergence from random-name controls, and diversity of
 // independent response evidence. They are intentionally conservative and can
 // be revisited if a sufficiently large labeled benchmark corpus is collected.
+//
+// Any non-zero control change or single-trial experiment is capped at 0.84
+// (medium) so it cannot be labeled high confidence. A 3/3 candidate vs 1/3
+// control still scores ~0.73 (medium) unless -min-confidence is raised.
 func Score(candidateChanged, candidateTrials, controlChanged, controlTrials int, evidenceKinds int) float64 {
 	if candidateTrials == 0 {
 		return 0
@@ -31,6 +35,9 @@ func Score(candidateChanged, candidateTrials, controlChanged, controlTrials int,
 	// strongly demote the result even when the endpoint itself is noisy.
 	if ctrl >= cand && ctrl > 0 {
 		score *= 0.25
+	}
+	if (controlChanged > 0 || candidateTrials < 2) && score > 0.84 {
+		score = 0.84
 	}
 	if score < 0 {
 		return 0

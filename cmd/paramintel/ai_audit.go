@@ -86,16 +86,11 @@ func printAIAdvisorAudit(summary *model.AIAdvisorSummary) {
 	for i, audit := range summary.CandidateAudit {
 		label := audit.Name
 		if audit.Location == model.LocationJSON {
-			parent := audit.JSONParent
-			if parent == "" || parent == "$" {
-				label = "$." + audit.Name
-			} else {
-				label = parent + "." + audit.Name
-			}
+			label = model.JoinJSONPath(audit.JSONParent, audit.Name)
 		}
-		fmt.Printf("    [%d] %s (%s) priority=%d\n", i+1, label, audit.Location, audit.Priority)
+		fmt.Printf("    [%d] %s (%s) priority=%d\n", i+1, model.SafeTerminal(label), model.SafeTerminal(audit.Location), audit.Priority)
 		if audit.Admission == aiadvisor.AdmissionRejected {
-			fmt.Printf("        admission: rejected (%s)\n", audit.RejectionReason)
+			fmt.Printf("        admission: rejected (%s)\n", model.SafeTerminal(audit.RejectionReason))
 			fmt.Printf("        discovery: not tested\n")
 		} else if audit.Verified {
 			fmt.Printf("        admission: admitted\n")
@@ -112,7 +107,7 @@ func printAIAdvisorAudit(summary *model.AIAdvisorSummary) {
 			fmt.Printf("        discovery: tested, not verified\n")
 		}
 		if audit.Reason != "" {
-			fmt.Printf("        reason: %s\n", audit.Reason)
+			fmt.Printf("        reason: %s\n", model.SafeTerminal(audit.Reason))
 		}
 	}
 }
@@ -141,10 +136,7 @@ func hasAISource(sources []model.CandidateSource) bool {
 }
 
 func joinAuditJSONPath(parent, name string) string {
-	if parent == "" || parent == "$" {
-		return "$." + name
-	}
-	return parent + "." + name
+	return model.JoinJSONPath(parent, name)
 }
 
 func intValue(v *int) int {

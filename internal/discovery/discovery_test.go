@@ -314,3 +314,132 @@ func readForm(t *testing.T, r *http.Request) url.Values {
 	}
 	return r.PostForm
 }
+
+func TestScanSkipsExistingQueryAndJSONParameters(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/items" {
+			if r.URL.Query().Get("page") != "2" {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":"page altered"}`)
+				return
+			}
+			fmt.Fprint(w, `{"items":[]}`)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["admin"] != false {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":"admin altered"}`)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	qtmpl := model.RequestTemplate{Method: "GET", URL: srv.URL + "/items?page=2", Headers: make(http.Header)}
+	qp, err := baseline.Build(context.Background(), srv.Client(), qtmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Client: srv.Client(), Config: Config{ChunkSize: 4, Trials: 3, MinConfidence: .60}}
+	qres, err := e.Scan(context.Background(), qtmpl, qp, []string{"page", "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(qres) != 0 {
+		t.Fatalf("existing query parameter should not be reported: %+v", qres)
+	}
+
+	jtmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     srv.URL + "/profile",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"name":"x","admin":false}`),
+	}
+	jp, err := baseline.Build(context.Background(), srv.Client(), jtmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jres, err := e.Scan(context.Background(), jtmpl, jp, []string{"admin", "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jres) != 0 {
+		t.Fatalf("existing JSON parameter should not be reported: %+v", jres)
+	}
+}
+
+func TestScanHandlesDottedJSONParentKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		meta, _ := body["meta.data"].(map[string]any)
+		if meta != nil {
+			if _, ok := meta["debug"]; ok {
+				fmt.Fprint(w, `{"debug_seen":true}`)
+				return
+			}
+		}
+		fmt.Fprint(w, `{"debug_seen":false}`)
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{
+		Method:  "POST",
+		URL:     srv.URL + "/api",
+		Headers: http.Header{"Content-Type": []string{"application/json"}},
+		Body:    []byte(`{"meta.data":{"x":1}}`),
+	}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Client: srv.Client(), Config: Config{Locations: []string{model.LocationJSON}, ChunkSize: 4, Trials: 2, MinConfidence: .60}}
+	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].JSONPath != "$['meta.data'].debug" {
+		t.Fatalf("results=%+v", results)
+	}
+}
+
+func TestPreflightControlPreventsRequestAmplification(t *testing.T) {
+	probes := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.URL.Query()) > 0 {
+			probes++
+			fmt.Fprint(w, "changed")
+			return
+		}
+		fmt.Fprint(w, "baseline")
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: "GET", URL: srv.URL, Headers: make(http.Header)}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := make([]string, 50)
+	for i := range words {
+		words[i] = fmt.Sprintf("p%d", i)
+	}
+	e := Engine{Client: srv.Client(), Config: Config{ChunkSize: 8, Trials: 3, MinConfidence: .60, PreflightControl: true}}
+	results, err := e.Scan(context.Background(), tmpl, p, words)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("expected 0 results: %+v", results)
+	}
+	if probes != 1 {
+		t.Fatalf("expected 1 pre-flight probe, got %d", probes)
+	}
+}

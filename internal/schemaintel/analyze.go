@@ -101,6 +101,10 @@ func Analyze(doc *Document, tmpl model.RequestTemplate, baseline model.BaselineP
 			report.Skipped = append(report.Skipped, SkippedDescriptor{Path: property.Path, Reason: "property already exists in captured request"})
 			continue
 		}
+		if model.HasControlRune(property.Name) || model.HasControlRune(property.Path) {
+			report.Skipped = append(report.Skipped, SkippedDescriptor{Path: model.SafeTerminal(property.Path), Reason: "property name contains control characters"})
+			continue
+		}
 		if property.Ambiguous {
 			report.Skipped = append(report.Skipped, SkippedDescriptor{Path: property.Path, Reason: "ambiguous oneOf/anyOf property is not a candidate"})
 			continue

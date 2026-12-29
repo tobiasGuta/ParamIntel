@@ -68,18 +68,24 @@ func TestCandidateSpecificUnauthorizedRemainsVerifiable(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"error":"debug disabled"}`)
 			return
 		}
-		if len(r.URL.Query()) == 0 { clean.Add(1) }
+		if len(r.URL.Query()) == 0 {
+			clean.Add(1)
+		}
 		_, _ = fmt.Fprint(w, `{"user":"member"}`)
 	}))
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	engine := Engine{Client: srv.Client(), Config: Config{
 		ExpectedBaselineStatus: http.StatusOK, ChunkSize: 1, Trials: 2,
 	}}
 	results, err := engine.Scan(context.Background(), tmpl, p, []string{"debug"})
-	if err != nil { t.Fatalf("candidate-specific HTTP 401 should survive clean rechecks: %v", err) }
+	if err != nil {
+		t.Fatalf("candidate-specific HTTP 401 should survive clean rechecks: %v", err)
+	}
 	if len(results) != 1 || results[0].Name != "debug" ||
 		results[0].CandidateChanged != 2 || results[0].RandomControlChanged != 0 {
 		t.Fatalf("candidate-specific response lost verification: %+v", results)
@@ -104,7 +110,9 @@ func TestAmbiguousCleanRechecksFailClosed(t *testing.T) {
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	results, err := (Engine{Client: srv.Client(), Config: Config{
 		ExpectedBaselineStatus: http.StatusOK, ChunkSize: 1,
 	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
@@ -130,11 +138,17 @@ func TestStatusDriftGuardOptInPreservesLegacyBehavior(t *testing.T) {
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	results, err := (Engine{Client: srv.Client(), Config: Config{ChunkSize: 1, Trials: 2}}).
 		Scan(context.Background(), tmpl, p, []string{"debug"})
-	if err != nil { t.Fatalf("unconfigured expectation must preserve legacy scan behavior: %v", err) }
-	if len(results) != 0 { t.Fatalf("generic unknown-field behavior must not generate findings: %+v", results) }
+	if err != nil {
+		t.Fatalf("unconfigured expectation must preserve legacy scan behavior: %v", err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("generic unknown-field behavior must not generate findings: %+v", results)
+	}
 	if calls.Load() != 8 { // 3 baseline, 1 group screen, 2 candidate and 2 controls
 		t.Fatalf("unconfigured guard triggered extra baseline requests: %d", calls.Load())
 	}
@@ -145,14 +159,19 @@ func TestStateChangingRequestDoesNotTriggerExtraCleanRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		if n <= 3 { _, _ = fmt.Fprint(w, `{"user":"member"}`); return }
+		if n <= 3 {
+			_, _ = fmt.Fprint(w, `{"user":"member"}`)
+			return
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = fmt.Fprint(w, `{"error":"unauthorized"}`)
 	}))
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodPost, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	results, err := (Engine{Client: srv.Client(), Config: Config{
 		ExpectedBaselineStatus: http.StatusOK,
 	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
@@ -167,38 +186,56 @@ func TestCleanRecheckRateLimitPreservesTypedBackoff(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		if n <= 3 { _, _ = fmt.Fprint(w, `{"user":"member"}`); return }
-		if n == 4 { w.WriteHeader(http.StatusUnauthorized); return }
+		if n <= 3 {
+			_, _ = fmt.Fprint(w, `{"user":"member"}`)
+			return
+		}
+		if n == 4 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Retry-After", "3")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	results, err := (Engine{Client: srv.Client(), Config: Config{
 		ExpectedBaselineStatus: http.StatusOK,
 	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
-	if results != nil { t.Fatalf("backoff cannot produce a report: %+v", results) }
+	if results != nil {
+		t.Fatalf("backoff cannot produce a report: %+v", results)
+	}
 	var backoff *baseline.BackoffError
 	if !errors.As(err, &backoff) || backoff.StatusCode != 429 {
 		t.Fatalf("must retain typed backoff error instead of drift confirmation: %v", err)
 	}
-	if calls.Load() != 5 { t.Fatalf("rate-limit recheck must stop immediately: %d", calls.Load()) }
+	if calls.Load() != 5 {
+		t.Fatalf("rate-limit recheck must stop immediately: %d", calls.Load())
+	}
 }
 
 func TestAuthDriftRecheckBudgetIsGlobalAndFailClosed(t *testing.T) {
 	var clean atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if len(r.URL.Query()) == 0 { clean.Add(1); _, _ = fmt.Fprint(w, `{"ok":true}`); return }
+		if len(r.URL.Query()) == 0 {
+			clean.Add(1)
+			_, _ = fmt.Fprint(w, `{"ok":true}`)
+			return
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
 	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
 	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
-	if err != nil { t.Fatal(err) }
-	words := []string{"a","b","c","d","e","f","g"}
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := []string{"a", "b", "c", "d", "e", "f", "g"}
 	results, err := (Engine{Client: srv.Client(), Config: Config{
 		ExpectedBaselineStatus: http.StatusOK, ChunkSize: 1, Trials: 1,
 	}}).Scan(context.Background(), tmpl, p, words)

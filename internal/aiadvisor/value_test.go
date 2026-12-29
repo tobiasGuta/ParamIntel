@@ -25,7 +25,7 @@ func (valueTestProvider) SuggestValues(context.Context, ValueInput, int) ([]Valu
 
 func TestGenerateValuesAdmitsBoundedTypedHypotheses(t *testing.T) {
 	input := ValueInput{
-		Candidate: ValueCandidate{Name: "visibility", Location: model.LocationJSON, JSONParent: "$"},
+		Candidate:      ValueCandidate{Name: "visibility", Location: model.LocationJSON, JSONParent: "$"},
 		ExcludedValues: []ValueIdentity{{Kind: "string", Raw: "public"}},
 	}
 	result, err := GenerateValues(context.Background(), valueTestProvider{}, input, 4)
@@ -80,7 +80,6 @@ func TestJSONValueValidationRejectsUnsafeKindsAndInvalidTypedValues(t *testing.T
 		}
 	}
 }
-
 
 func TestSemanticStringAllowlistRejectsPayloadSyntax(t *testing.T) {
 	input := ValueInput{Candidate: ValueCandidate{Name: "mode", Location: model.LocationQuery}}

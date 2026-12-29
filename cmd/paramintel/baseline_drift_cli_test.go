@@ -30,12 +30,16 @@ func TestCLIConfirmedAuthDriftStopsBeforeReport(t *testing.T) {
 	defer srv.Close()
 
 	target, err := url.Parse(srv.URL)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	reqPath := filepath.Join(dir, "request.txt")
 	reportPath := filepath.Join(dir, "report.json")
 	raw := fmt.Sprintf("GET /account HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer lab-secret-not-for-logs\r\nAccept: application/json\r\n\r\n", target.Host)
-	if err := os.WriteFile(reqPath, []byte(raw), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(reqPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	cmd := exec.Command("go", "run", ".",
 		"-request", reqPath,
@@ -48,7 +52,9 @@ func TestCLIConfirmedAuthDriftStopsBeforeReport(t *testing.T) {
 		"-output", reportPath,
 	)
 	output, err := cmd.CombinedOutput()
-	if err == nil { t.Fatalf("expected fail-closed status drift, output=%s", output) }
+	if err == nil {
+		t.Fatalf("expected fail-closed status drift, output=%s", output)
+	}
 	text := string(output)
 	if !strings.Contains(text, "baseline status drift (confirmed)") ||
 		!strings.Contains(text, "clean baseline rechecks [401 401]") {

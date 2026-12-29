@@ -2,6 +2,7 @@ package baseline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +18,11 @@ import (
 const (
 	BackoffKindRateLimit     = "rate_limit"
 	BackoffKindServerBackoff = "server_backoff"
+	MaxResponseBodyBytes     = 4 << 20
+	maxRetryAfterSeconds     = int64(365 * 24 * time.Hour / time.Second)
 )
+
+var ErrResponseBodyTooLarge = errors.New("response body exceeded 4 MiB limit and was truncated")
 
 // BackoffError marks a response that must not be used as discovery evidence.
 // Callers can use errors.As to distinguish this condition from transport or
@@ -67,6 +72,9 @@ func BuildWithSnapshot(ctx context.Context, client *http.Client, tmpl model.Requ
 		if err != nil {
 			return model.BaselineProfile{}, model.Snapshot{}, fmt.Errorf("baseline request %d: %w", i+1, err)
 		}
+		if s.Truncated {
+			return model.BaselineProfile{}, model.Snapshot{}, fmt.Errorf("baseline request %d: %w", i+1, ErrResponseBodyTooLarge)
+		}
 		shots = append(shots, s)
 	}
 	return cmp.BuildBaseline(shots), shots[0], nil
@@ -88,7 +96,7 @@ func SendMutations(ctx context.Context, client *http.Client, tmpl model.RequestT
 	}
 	req, err := http.NewRequestWithContext(ctx, mutated.Method, mutated.URL, strings.NewReader(string(mutated.Body)))
 	if err != nil {
-		return model.Snapshot{}, err
+		return model.Snapshot{}, model.RedactURLError(err)
 	}
 	req.Header = mutated.Headers.Clone()
 	// A raw Burp/mobile capture may contain an explicit Accept-Encoding value
@@ -101,17 +109,24 @@ func SendMutations(ctx context.Context, client *http.Client, tmpl model.RequestT
 	req.Header.Del("Accept-Encoding")
 	resp, err := client.Do(req)
 	if err != nil {
-		return model.Snapshot{}, err
+		return model.Snapshot{}, model.RedactURLError(err)
 	}
 	defer resp.Body.Close()
 	if err := classifyBackoff(resp, time.Now()); err != nil {
 		return model.Snapshot{}, err
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBodyBytes+1))
 	if err != nil {
 		return model.Snapshot{}, err
 	}
-	return cmp.Snapshot(resp.StatusCode, resp.Header.Clone(), body), nil
+	truncated := false
+	if len(body) > MaxResponseBodyBytes {
+		truncated = true
+		body = body[:MaxResponseBodyBytes]
+	}
+	snap := cmp.Snapshot(resp.StatusCode, resp.Header.Clone(), body)
+	snap.Truncated = truncated
+	return snap, nil
 }
 
 func classifyBackoff(resp *http.Response, now time.Time) error {
@@ -153,6 +168,9 @@ func parseRetryAfter(raw string, now time.Time) (time.Duration, time.Time, bool)
 	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil {
 		if seconds < 0 {
 			return 0, time.Time{}, false
+		}
+		if seconds > maxRetryAfterSeconds {
+			seconds = maxRetryAfterSeconds
 		}
 		delay := time.Duration(seconds) * time.Second
 		return delay, now.Add(delay), true

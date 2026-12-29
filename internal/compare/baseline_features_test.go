@@ -9,20 +9,20 @@ import (
 
 func TestBuildBaselineLearnsStableResponseFeatures(t *testing.T) {
 	headersA := http.Header{
-		"Content-Type":    []string{"text/html; charset=utf-8"},
-		"X-Feature-Mode":  []string{"preview"},
+		"Content-Type":   []string{"text/html; charset=utf-8"},
+		"X-Feature-Mode": []string{"preview"},
 		"X-Capabilities": []string{"export", "admin"},
-		"Location":        []string{"/dashboard"},
-		"X-Request-Id":    []string{"request-a"},
-		"Set-Cookie":      []string{"session=secret-a"},
+		"Location":       []string{"/dashboard"},
+		"X-Request-Id":   []string{"request-a"},
+		"Set-Cookie":     []string{"session=secret-a"},
 	}
 	headersB := http.Header{
-		"Content-Type":    []string{"TEXT/HTML; charset=iso-8859-1"},
-		"X-Feature-Mode":  []string{"preview"},
+		"Content-Type":   []string{"TEXT/HTML; charset=iso-8859-1"},
+		"X-Feature-Mode": []string{"preview"},
 		"X-Capabilities": []string{"admin", "export"},
-		"Location":        []string{"/dashboard"},
-		"X-Request-Id":    []string{"request-b"},
-		"Set-Cookie":      []string{"session=secret-b"},
+		"Location":       []string{"/dashboard"},
+		"X-Request-Id":   []string{"request-b"},
+		"Set-Cookie":     []string{"session=secret-b"},
 	}
 	bodyA := []byte("<html>\n<body>\n<main>\n<p class=\"alpha\">member</p>\n</main>\n</body>\n</html>")
 	bodyB := []byte("<HTML>\n<BODY>\n<MAIN>\n<P class=\"beta\">member account</P>\n</MAIN>\n</BODY>\n</HTML>")

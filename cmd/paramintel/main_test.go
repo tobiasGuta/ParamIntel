@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
 
 func TestVersion(t *testing.T) {
@@ -135,5 +139,109 @@ func TestCLIBackoffDoesNotWriteNormalReport(t *testing.T) {
 	}
 	if _, statErr := os.Stat(outputPath); !os.IsNotExist(statErr) {
 		t.Fatalf("normal findings report must not be written after backoff; stat error=%v", statErr)
+	}
+}
+
+func TestValidateScanOptions(t *testing.T) {
+	if err := validateScanOptions("https", 3, 64, 3, 3, 0.60, 15*time.Second); err != nil {
+		t.Fatalf("valid options rejected: %v", err)
+	}
+	if err := validateScanOptions("ftp", 3, 64, 3, 3, 0.60, time.Second); err == nil {
+		t.Fatal("expected scheme error")
+	}
+	if err := validateScanOptions("http", 1, 64, 3, 3, 0.60, time.Second); err == nil {
+		t.Fatal("expected baseline error")
+	}
+	if err := validateScanOptions("http", 3, 0, 3, 3, 0.60, time.Second); err == nil {
+		t.Fatal("expected chunk error")
+	}
+	if err := validateScanOptions("http", 3, 64, 1, 3, 0.60, time.Second); err == nil {
+		t.Fatal("expected trials error")
+	}
+	if err := validateScanOptions("http", 3, 64, 3, 0, 0.60, time.Second); err == nil {
+		t.Fatal("expected json-depth error")
+	}
+	for _, mc := range []float64{0, -0.5, 1.01, math.NaN(), math.Inf(1)} {
+		if err := validateScanOptions("http", 3, 64, 3, 3, mc, time.Second); err == nil {
+			t.Fatalf("expected min-confidence error for %v", mc)
+		}
+	}
+	if err := validateScanOptions("http", 3, 64, 3, 3, 0.60, 0); err == nil {
+		t.Fatal("expected timeout error")
+	}
+}
+
+func TestBuildAITransportIgnoresAmbientProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:8080")
+	rt, err := buildAITransport("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, ok := rt.(*http.Transport)
+	if !ok {
+		t.Fatalf("unexpected transport type %T", rt)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("AI transport must not inherit ambient proxy by default")
+	}
+	if _, err := buildAITransport("http://127.0.0.1:8081"); err != nil {
+		t.Fatalf("valid -ai-proxy rejected: %v", err)
+	}
+	if _, err := buildAITransport("ftp://127.0.0.1:8081"); err == nil {
+		t.Fatal("invalid -ai-proxy scheme accepted")
+	}
+	if _, err := buildTargetTransport("http://127.0.0.1:8080", 0); err != nil {
+		t.Fatalf("valid -proxy rejected: %v", err)
+	}
+	if _, err := buildTargetTransport("not-a-proxy", 0); err == nil {
+		t.Fatal("invalid -proxy accepted")
+	}
+}
+
+func TestCLIReportRedactsTargetQueryAndCountsRequests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	requestPath := filepath.Join(tmp, "request.txt")
+	outputPath := filepath.Join(tmp, "report.json")
+	raw := "GET /api/items?api_key=TOPSECRET&page=2 HTTP/1.1\r\nHost: " + target.Host + "\r\n\r\n"
+	if err := os.WriteFile(requestPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("go", "run", ".",
+		"-request", requestPath,
+		"-scheme", "http",
+		"-locations", "query",
+		"-baseline", "3",
+		"-trials", "2",
+		"-characterize=false",
+		"-value-aware=false",
+		"-output", outputPath,
+	)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, combined)
+	}
+	rawReport, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report model.ScanReport
+	if err := json.Unmarshal(rawReport, &report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(report.Target, "TOPSECRET") {
+		t.Fatalf("report target leaked query secret: %q", report.Target)
+	}
+	if report.RequestsTotal < 4 {
+		t.Fatalf("expected RequestsTotal >= 4, got %d", report.RequestsTotal)
 	}
 }

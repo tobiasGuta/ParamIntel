@@ -15,3 +15,51 @@ func TestParseRelativeRawRequest(t *testing.T) {
 		t.Fatalf("authorization=%q", got)
 	}
 }
+
+func TestParseChunkedRequestBody(t *testing.T) {
+	raw := []byte("POST /api HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n5\r\n{\"a\":\r\n2\r\n1}\r\n0\r\n\r\n")
+	r, err := Parse(raw, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Body) != `{"a":1}` {
+		t.Fatalf("body=%q", r.Body)
+	}
+	if r.Headers.Get("Transfer-Encoding") != "" {
+		t.Fatalf("Transfer-Encoding should be removed: %q", r.Headers.Get("Transfer-Encoding"))
+	}
+
+	corrupt := []byte("POST /api HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nbad\r\n0\r\n\r\n")
+	if _, err := Parse(corrupt, "https"); err == nil {
+		t.Fatal("expected error for corrupt chunked body")
+	}
+}
+
+func TestParseTrimsEditorTrailingNewlineOnlyWhenOutsideContentLength(t *testing.T) {
+	rawLF := []byte("POST /api HTTP/1.1\r\nHost: example.test\r\nContent-Length: 3\r\n\r\na=1\n")
+	r, err := Parse(rawLF, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Body) != "a=1" {
+		t.Fatalf("body=%q want=a=1", r.Body)
+	}
+
+	rawCRLF := []byte("POST /api HTTP/1.1\r\nHost: example.test\r\nContent-Length: 3\r\n\r\na=1\r\n")
+	r, err = Parse(rawCRLF, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Body) != "a=1" {
+		t.Fatalf("body=%q want=a=1", r.Body)
+	}
+
+	rawIncluded := []byte("POST /api HTTP/1.1\r\nHost: example.test\r\nContent-Length: 4\r\n\r\na=1\n")
+	r, err = Parse(rawIncluded, "https")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Body) != "a=1\n" {
+		t.Fatalf("body=%q want=a=1\\n", r.Body)
+	}
+}

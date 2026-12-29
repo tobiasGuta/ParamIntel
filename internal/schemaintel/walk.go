@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	highbase "github.com/pb33f/libopenapi/datamodel/high/base"
+	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
 
 var ErrSchemaBudgetExceeded = errors.New("openapi schema walk budget exceeded")
@@ -199,24 +200,15 @@ func containsType(types []string, want string) bool {
 }
 
 func joinJSONPath(parent, name string) string {
-	if parent == "" || parent == "$" {
-		return "$." + name
-	}
-	return parent + "." + name
+	return model.JoinJSONPath(parent, name)
 }
 
 func parentJSONPath(path string) string {
-	if path == "" || path == "$" {
+	parent, _, ok := model.ParentJSONPath(path)
+	if !ok {
 		return ""
 	}
-	idx := strings.LastIndex(path, ".")
-	if idx < 0 {
-		return ""
-	}
-	if idx == 1 && strings.HasPrefix(path, "$") {
-		return "$"
-	}
-	return path[:idx]
+	return parent
 }
 
 func sortedProperties(properties map[string]PropertyDescriptor) []PropertyDescriptor {

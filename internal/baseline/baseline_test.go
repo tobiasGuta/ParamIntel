@@ -353,3 +353,54 @@ func TestSendMutationsDoesNotClassify200RetryAfterAsBackoff(t *testing.T) {
 		t.Fatalf("ok path=%q want=b:true", got)
 	}
 }
+
+func TestOversizedResponseSetsTruncatedAndRejectsBaseline(t *testing.T) {
+	oversized := strings.Repeat("a", MaxResponseBodyBytes+10)
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/plain"}},
+			Body:       io.NopCloser(strings.NewReader(oversized)),
+			Request:    r,
+		}, nil
+	})}
+
+	snap, err := SendMutations(context.Background(), client, model.RequestTemplate{Method: http.MethodGet, URL: "http://example.test"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Truncated || len(snap.Body) != MaxResponseBodyBytes {
+		t.Fatalf("truncated=%t len=%d want true,%d", snap.Truncated, len(snap.Body), MaxResponseBodyBytes)
+	}
+
+	if _, err := Build(context.Background(), client, model.RequestTemplate{Method: http.MethodGet, URL: "http://example.test"}, 2); !errors.Is(err, ErrResponseBodyTooLarge) {
+		t.Fatalf("expected ErrResponseBodyTooLarge, got %v", err)
+	}
+}
+
+func TestParseRetryAfterHugeValueClampsWithoutOverflow(t *testing.T) {
+	now := time.Date(2026, time.August, 28, 19, 0, 0, 0, time.UTC)
+	delay, retryAt, ok := parseRetryAfter("9223372036854775807", now)
+	if !ok {
+		t.Fatal("expected valid Retry-After")
+	}
+	if delay <= 0 || !retryAt.After(now) {
+		t.Fatalf("overflowed Retry-After: delay=%v retryAt=%v", delay, retryAt)
+	}
+}
+
+func TestSendMutationsRedactsQuerySecretsInTransportError(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	_, err := SendMutations(context.Background(), client, model.RequestTemplate{
+		Method: http.MethodGet,
+		URL:    "https://example.test/api?api_key=TOPSECRET",
+	}, nil)
+	if err == nil {
+		t.Fatal("expected transport error")
+	}
+	if strings.Contains(err.Error(), "TOPSECRET") {
+		t.Fatalf("transport error leaked query secret: %v", err)
+	}
+}

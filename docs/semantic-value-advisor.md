@@ -114,7 +114,7 @@ The local admission gate rejects:
 - values already covered by deterministic profiles;
 - suggestions beyond the configured value budget.
 
-The semantic-hint extractor only admits short safe tokens from enum-like arrays. It rejects unrelated values and payload-like syntax before provider input is built.
+The semantic-hint extractor uses whole-token key matching, excludes sensitive key tokens (such as IPs, hosts, emails, phones, tokens, secrets, keys, cookies, sessions, accounts, paths, and files), and admits only word-like enum values up to 32 characters (rejecting token-like and payload-like strings) before provider input is built.
 
 The provider instruction explicitly excludes exploit payload generation. The feature is for ordinary application-domain semantics such as:
 

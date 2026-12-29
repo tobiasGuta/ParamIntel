@@ -30,6 +30,7 @@ type Snapshot struct {
 	Body       []byte
 	JSONPaths  map[string]string
 	IsJSON     bool
+	Truncated  bool
 	Features   ResponseFeatures
 }
 
@@ -53,11 +54,11 @@ type BaselineProfile struct {
 	WordCountMin         int
 	WordCountMax         int
 
-	HTMLAvailable        bool
-	HTMLStructureStable  bool
-	HTMLStructureHash    string
-	HTMLElementCountMin  int
-	HTMLElementCountMax  int
+	HTMLAvailable       bool
+	HTMLStructureStable bool
+	HTMLStructureHash   string
+	HTMLElementCountMin int
+	HTMLElementCountMax int
 
 	// StableHeaderHashes stores only deterministic hashes of eligible response
 	// header values. Raw header values are deliberately not copied into the
@@ -124,10 +125,7 @@ func (c Candidate) JSONPath() string {
 	if c.Location != LocationJSON {
 		return ""
 	}
-	if c.JSONParent == "" || c.JSONParent == "$" {
-		return "$." + c.Name
-	}
-	return c.JSONParent + "." + c.Name
+	return JoinJSONPath(c.JSONParent, c.Name)
 }
 
 func (c Candidate) RequiresJSONScaffold() bool {
@@ -265,6 +263,7 @@ type ScanReport struct {
 	Version        string                 `json:"version"`
 	Target         string                 `json:"target"`
 	Method         string                 `json:"method"`
+	RequestsTotal  int64                  `json:"requests_total,omitempty"`
 	Baseline       BaselineSummary        `json:"baseline"`
 	AIAdvisor      *AIAdvisorSummary      `json:"ai_advisor,omitempty"`
 	AIValueAdvisor *AIValueAdvisorSummary `json:"ai_value_advisor,omitempty"`

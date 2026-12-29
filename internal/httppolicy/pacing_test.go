@@ -147,3 +147,31 @@ func TestPacedTransportConcurrentUseIsSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCountingTransportCountsConcurrentRequests(t *testing.T) {
+	base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return okResponse(req), nil
+	})
+	ct := NewCountingTransport(base)
+	client := &http.Client{Transport: ct}
+
+	const n = 10
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.test", nil)
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = resp.Body.Close()
+		}()
+	}
+	wg.Wait()
+	if got := ct.Count(); got != n {
+		t.Fatalf("count=%d want=%d", got, n)
+	}
+}
