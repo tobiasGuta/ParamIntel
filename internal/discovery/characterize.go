@@ -18,7 +18,7 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 	var guess semantics.TypeGuess
 	if err != nil {
 		if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
-			e.warnJSONBudgetExceeded(candidate)
+			e.warnJSONBudgetExceeded(candidate, "characterization")
 		} else {
 			return err
 		}
@@ -36,7 +36,7 @@ func (e Engine) characterize(ctx context.Context, tmpl model.RequestTemplate, p 
 		s, err := e.sendProbe(ctx, tmpl, p, []model.Mutation{e.mutation(candidate, value)})
 		if err != nil {
 			if errors.Is(err, cmp.ErrJSONFlattenBudgetExceeded) {
-				e.warnJSONBudgetExceeded(candidate)
+				e.warnJSONBudgetExceeded(candidate, "characterization")
 				result.ValueProfile = append(result.ValueProfile, model.ValueObservation{
 					Value: value.Raw, ValueKind: value.Kind,
 					Classification: "inconclusive",

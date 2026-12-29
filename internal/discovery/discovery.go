@@ -22,6 +22,7 @@ type SemanticValueAdvisor func(ctx context.Context, candidate model.Candidate, d
 type SemanticValuePriority func(candidate model.Candidate) int
 type RescuePlanObserver func(eligibleCandidates, budget int)
 type RescueAuditObserver func(model.RescueCandidateAudit)
+type InconclusiveObserver func(model.InconclusiveCandidate)
 
 type Config struct {
 	// ExpectedBaselineStatus is the operator-declared initial HTTP status.
@@ -45,6 +46,7 @@ type Config struct {
 	SemanticValuePriority  SemanticValuePriority
 	RescuePlanObserver     RescuePlanObserver
 	RescueAuditObserver    RescueAuditObserver
+	InconclusiveObserver   InconclusiveObserver
 	JSONScaffold           bool
 }
 
@@ -119,6 +121,13 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 					msg := "[!] Pre-flight control for location %s returned a JSON response exceeding the path flattening memory budget; skipping %s\n"
 					e.warnf(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
 					e.verbosef(msg, model.SafeTerminal(loc), model.SafeTerminal(loc))
+					if e.Config.InconclusiveObserver != nil {
+						e.Config.InconclusiveObserver(model.InconclusiveCandidate{
+							Location: loc,
+							Stage:    "preflight",
+							Reason:   "json_flatten_budget_exceeded",
+						})
+					}
 					continue
 				}
 				return nil, err
@@ -165,7 +174,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 		}
 		if exceeded {
 			if len(group) == 1 {
-				e.warnJSONBudgetExceeded(group[0])
+				e.warnJSONBudgetExceeded(group[0], "discovery")
 				rescueExcluded[candidateKey(group[0])] = struct{}{}
 				continue
 			}
@@ -204,7 +213,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 		r, err := e.verify(ctx, tmpl, profile, candidate, cfg.Trials)
 		if err != nil {
 			if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
-				e.warnJSONBudgetExceeded(candidate)
+				e.warnJSONBudgetExceeded(candidate, "verification")
 				rescueExcluded[key] = struct{}{}
 				continue
 			}
@@ -320,7 +329,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 			r, value, ok, err := e.semanticRescueValuesBudgeted(ctx, tmpl, profile, candidate, deterministicValues, cfg.Trials, cfg.MinConfidence, budget)
 			if err != nil {
 				if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
-					e.warnJSONBudgetExceeded(candidate)
+					e.warnJSONBudgetExceeded(candidate, "value_aware")
 					inconclusive = true
 				} else {
 					return nil, err
@@ -338,7 +347,7 @@ func (e Engine) ScanWithCandidates(ctx context.Context, tmpl model.RequestTempla
 					r, value, ok, err = e.semanticRescueValuesBudgeted(ctx, tmpl, profile, candidate, advice.Values, cfg.Trials, cfg.MinConfidence, budget)
 					if err != nil {
 						if errors.Is(err, compare.ErrJSONFlattenBudgetExceeded) {
-							e.warnJSONBudgetExceeded(candidate)
+							e.warnJSONBudgetExceeded(candidate, "value_aware")
 							inconclusive = true
 						} else {
 							return nil, err
@@ -482,10 +491,19 @@ func (e Engine) verbosef(format string, args ...any) {
 	e.Config.Logf(format, args...)
 }
 
-func (e Engine) warnJSONBudgetExceeded(candidate model.Candidate) {
+func (e Engine) warnJSONBudgetExceeded(candidate model.Candidate, stage string) {
 	msg := "[!] Probe for %s returned a JSON response exceeding the path flattening memory budget; marking candidate inconclusive\n"
 	e.warnf(msg, fmtCandidate(candidate))
 	e.verbosef(msg, fmtCandidate(candidate))
+	if e.Config.InconclusiveObserver != nil {
+		e.Config.InconclusiveObserver(model.InconclusiveCandidate{
+			Name:     candidate.Name,
+			Location: candidate.Location,
+			JSONPath: candidate.JSONPath(),
+			Stage:    stage,
+			Reason:   "json_flatten_budget_exceeded",
+		})
+	}
 }
 
 func (e Engine) warnf(format string, args ...any) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -276,5 +277,39 @@ func TestMethodOverrideRequestDoesNotTriggerExtraCleanRequests(t *testing.T) {
 	requireStatusDrift(t, err, "unsafe_to_recheck")
 	if results != nil || calls.Load() != 4 {
 		t.Fatalf("method-override request must abort without extra clean requests: calls=%d results=%+v", calls.Load(), results)
+	}
+}
+
+func TestCleanRecheckOversizedJSONFailsClosedAsAmbiguousDrift(t *testing.T) {
+	bigKey := strings.Repeat("k", 64<<10)
+	oversizedJSON := `{"` + bigKey + `":[` + strings.Repeat("1,", 499) + `1]}`
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n <= 3 {
+			_, _ = fmt.Fprint(w, `{"user":"member"}`)
+			return
+		}
+		if n == 4 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprint(w, `{"error":"unauthorized"}`)
+			return
+		}
+		_, _ = w.Write([]byte(oversizedJSON))
+	}))
+	defer srv.Close()
+
+	tmpl := model.RequestTemplate{Method: http.MethodGet, URL: srv.URL, Headers: http.Header{}}
+	p, err := baseline.Build(context.Background(), srv.Client(), tmpl, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := (Engine{Client: srv.Client(), Config: Config{
+		ExpectedBaselineStatus: http.StatusOK, ChunkSize: 1,
+	}}).Scan(context.Background(), tmpl, p, []string{"debug"})
+	drift := requireStatusDrift(t, err, "ambiguous")
+	if results != nil || len(drift.RecheckStatus) != 0 {
+		t.Fatalf("oversized clean recheck must fail closed as ambiguous: results=%+v drift=%+v", results, drift)
 	}
 }

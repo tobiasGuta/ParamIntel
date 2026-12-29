@@ -336,6 +336,17 @@ func main() {
 		}
 	}
 
+	var inconclusiveCandidates []model.InconclusiveCandidate
+	inconclusiveSeen := map[string]struct{}{}
+	inconclusiveObserver := func(item model.InconclusiveCandidate) {
+		key := item.Location + "|" + item.JSONPath + "|" + item.Name + "|" + item.Stage
+		if _, ok := inconclusiveSeen[key]; ok {
+			return
+		}
+		inconclusiveSeen[key] = struct{}{}
+		inconclusiveCandidates = append(inconclusiveCandidates, item)
+	}
+
 	engine := discovery.Engine{Client: client, Config: discovery.Config{
 		ExpectedBaselineStatus: expectedBaselineStatus,
 		ChunkSize:              chunk,
@@ -355,6 +366,7 @@ func main() {
 		SemanticValuePriority:  semanticValuePriority,
 		RescuePlanObserver:     rescuePlanObserver,
 		RescueAuditObserver:    rescueAuditObserver,
+		InconclusiveObserver:   inconclusiveObserver,
 		JSONScaffold:           jsonScaffold,
 	}}
 	params, err := engine.ScanWithCandidates(ctx, tmpl, profile, words, seeded)
@@ -390,6 +402,8 @@ func main() {
 				valueAwareSummary.VerifiedRequests += audit.RequestsUsed
 			case "miss", "verification_budget_insufficient":
 				valueAwareSummary.MissRequests += audit.RequestsUsed
+			case "inconclusive":
+				valueAwareSummary.InconclusiveRequests += audit.RequestsUsed
 			case "budget_exhausted":
 				valueAwareSummary.BudgetExhaustedRequests += audit.RequestsUsed
 			}
@@ -397,19 +411,22 @@ func main() {
 	}
 
 	reportParams := params
+	reportInconclusive := inconclusiveCandidates
 	if !includeValues {
 		reportParams = model.RedactParameterEvidence(params)
+		reportInconclusive = model.RedactInconclusiveCandidates(inconclusiveCandidates)
 	}
 	report := model.ScanReport{
-		Version:        version,
-		Target:         model.RedactURL(tmpl.URL),
-		Method:         tmpl.Method,
-		RequestsTotal:  requestCounter.Count(),
-		Baseline:       buildBaselineSummary(profile, expectedBaselineStatus),
-		AIAdvisor:      aiSummary,
-		AIValueAdvisor: aiValueSummary,
-		ValueAware:     valueAwareSummary,
-		Parameters:     reportParams,
+		Version:                version,
+		Target:                 model.RedactURL(tmpl.URL),
+		Method:                 tmpl.Method,
+		RequestsTotal:          requestCounter.Count(),
+		Baseline:               buildBaselineSummary(profile, expectedBaselineStatus),
+		AIAdvisor:              aiSummary,
+		AIValueAdvisor:         aiValueSummary,
+		ValueAware:             valueAwareSummary,
+		InconclusiveCandidates: reportInconclusive,
+		Parameters:             reportParams,
 	}
 	b, err := json.MarshalIndent(report, "", "  ")
 	fatal(err)

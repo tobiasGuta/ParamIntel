@@ -2,10 +2,12 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/tobiasGuta/ParamIntel/internal/baseline"
+	cmp "github.com/tobiasGuta/ParamIntel/internal/compare"
 	"github.com/tobiasGuta/ParamIntel/internal/model"
 )
 
@@ -86,6 +88,10 @@ func (e Engine) sendProbe(
 	for i := 0; i < driftConfirmationSamples; i++ {
 		clean, recheckErr := baseline.SendMutations(ctx, e.Client, tmpl, nil)
 		if recheckErr != nil {
+			if errors.Is(recheckErr, cmp.ErrJSONFlattenBudgetExceeded) {
+				evidence.Reason = "ambiguous"
+				return model.Snapshot{}, evidence
+			}
 			// Preserve the existing typed 429/503 backoff errors. Never treat
 			// rate-limit responses as valid baseline or candidate evidence.
 			return model.Snapshot{}, fmt.Errorf("clean baseline recheck %d: %w", i+1, recheckErr)

@@ -195,7 +195,7 @@ func (e Engine) narrow(ctx context.Context, tmpl model.RequestTemplate, p model.
 		}
 		if exceeded {
 			if len(half) == 1 {
-				e.warnJSONBudgetExceeded(half[0])
+				e.warnJSONBudgetExceeded(half[0], "discovery")
 				excluded = append(excluded, candidateKey(half[0]))
 				continue
 			}

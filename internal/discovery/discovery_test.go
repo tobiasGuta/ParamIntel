@@ -469,14 +469,16 @@ func TestOversizedProbeJSONSplitsGroupAndPreservesOtherFindings(t *testing.T) {
 	}
 
 	var warnings string
+	var inconclusive []model.InconclusiveCandidate
 	e := Engine{Client: srv.Client(), Config: Config{
-		Locations:     []string{model.LocationQuery},
-		ChunkSize:     8,
-		Trials:        3,
-		MinConfidence: 0.60,
-		Characterize:  false,
-		ValueAware:    false,
-		Warnf:         func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
+		Locations:            []string{model.LocationQuery},
+		ChunkSize:            8,
+		Trials:               3,
+		MinConfidence:        0.60,
+		Characterize:         false,
+		ValueAware:           false,
+		Warnf:                func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
+		InconclusiveObserver: func(item model.InconclusiveCandidate) { inconclusive = append(inconclusive, item) },
 	}}
 	results, err := e.Scan(context.Background(), tmpl, p, []string{"unused1", "limit", "unused2", "debug", "unused3"})
 	if err != nil {
@@ -487,6 +489,9 @@ func TestOversizedProbeJSONSplitsGroupAndPreservesOtherFindings(t *testing.T) {
 	}
 	if !strings.Contains(warnings, "limit") || !strings.Contains(warnings, "inconclusive") {
 		t.Fatalf("expected warning marking limit inconclusive, got: %q", warnings)
+	}
+	if len(inconclusive) != 1 || inconclusive[0].Name != "limit" || inconclusive[0].Stage != "discovery" || inconclusive[0].Reason != "json_flatten_budget_exceeded" {
+		t.Fatalf("unexpected inconclusive observer items: %+v", inconclusive)
 	}
 }
 
@@ -523,17 +528,19 @@ func TestOversizedJSONInCharacterizeAndValueAwareMarksInconclusive(t *testing.T)
 	}
 
 	var audits []model.RescueCandidateAudit
+	var inconclusive []model.InconclusiveCandidate
 	var warnings string
 	e := Engine{Client: srv.Client(), Config: Config{
-		Locations:           []string{model.LocationQuery},
-		ChunkSize:           8,
-		Trials:              3,
-		MinConfidence:       0.60,
-		Characterize:        true,
-		ValueAware:          true,
-		ValueAwareBudget:    32,
-		Warnf:               func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
-		RescueAuditObserver: func(a model.RescueCandidateAudit) { audits = append(audits, a) },
+		Locations:            []string{model.LocationQuery},
+		ChunkSize:            8,
+		Trials:               3,
+		MinConfidence:        0.60,
+		Characterize:         true,
+		ValueAware:           true,
+		ValueAwareBudget:     32,
+		Warnf:                func(format string, args ...any) { warnings += fmt.Sprintf(format, args...) },
+		RescueAuditObserver:  func(a model.RescueCandidateAudit) { audits = append(audits, a) },
+		InconclusiveObserver: func(item model.InconclusiveCandidate) { inconclusive = append(inconclusive, item) },
 	}}
 	results, err := e.Scan(context.Background(), tmpl, p, []string{"debug", "limit", "format"})
 	if err != nil {
@@ -568,6 +575,18 @@ func TestOversizedJSONInCharacterizeAndValueAwareMarksInconclusive(t *testing.T)
 	}
 	if !sawInconclusiveAudit {
 		t.Fatalf("expected inconclusive rescue audit for limit, got: %+v", audits)
+	}
+	sawCharInconclusive, sawRescueInconclusive := false, false
+	for _, item := range inconclusive {
+		if item.Name == "debug" && item.Stage == "characterization" && item.Reason == "json_flatten_budget_exceeded" {
+			sawCharInconclusive = true
+		}
+		if item.Name == "limit" && item.Stage == "value_aware" && item.Reason == "json_flatten_budget_exceeded" {
+			sawRescueInconclusive = true
+		}
+	}
+	if !sawCharInconclusive || !sawRescueInconclusive {
+		t.Fatalf("expected characterization and value_aware inconclusive entries, got: %+v", inconclusive)
 	}
 	if !strings.Contains(warnings, "inconclusive") {
 		t.Fatalf("expected inconclusive warning, got: %q", warnings)

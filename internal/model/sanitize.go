@@ -340,6 +340,20 @@ func RedactParameterEvidence(params []ParameterResult) []ParameterResult {
 	return out
 }
 
+// RedactInconclusiveCandidates returns a copy of items with sensitive keys in
+// each JSONPath redacted.
+func RedactInconclusiveCandidates(items []InconclusiveCandidate) []InconclusiveCandidate {
+	if items == nil {
+		return nil
+	}
+	out := make([]InconclusiveCandidate, len(items))
+	for i, item := range items {
+		item.JSONPath = redactJSONPath(item.JSONPath)
+		out[i] = item
+	}
+	return out
+}
+
 // MethodMayChangeState reports whether an HTTP method is treated as
 // potentially state-changing.
 func MethodMayChangeState(method string) bool {

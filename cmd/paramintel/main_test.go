@@ -339,3 +339,85 @@ func TestCLIRejectsMethodOverrideHeaderWithoutOptIn(t *testing.T) {
 		t.Fatalf("unexpected error output:\n%s", combined)
 	}
 }
+
+func TestCLIReportRecordsInconclusiveCandidatesAndRequests(t *testing.T) {
+	bigKey := strings.Repeat("k", 64<<10)
+	oversizedJSON := `{"` + bigKey + `":[` + strings.Repeat("1,", 499) + `1]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("page") || r.URL.Query().Get("limit") == "10" {
+			_, _ = w.Write([]byte(oversizedJSON))
+			return
+		}
+		if r.URL.Query().Has("debug") {
+			_, _ = w.Write([]byte(`{"ok":true,"debug_enabled":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	requestPath := filepath.Join(tmp, "request.txt")
+	outputPath := filepath.Join(tmp, "report.json")
+	raw := "GET /api/items HTTP/1.1\r\nHost: " + target.Host + "\r\n\r\n"
+	if err := os.WriteFile(requestPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("go", "run", ".",
+		"-request", requestPath,
+		"-scheme", "http",
+		"-locations", "query",
+		"-baseline", "3",
+		"-trials", "2",
+		"-chunk", "16",
+		"-characterize=false",
+		"-value-aware=true",
+		"-value-aware-budget", "64",
+		"-output", outputPath,
+	)
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("CLI failed: %v\n%s", err, combined)
+	}
+	rawReport, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report model.ScanReport
+	if err := json.Unmarshal(rawReport, &report); err != nil {
+		t.Fatalf("decode report: %v\n%s", err, rawReport)
+	}
+	if len(report.Parameters) != 1 || report.Parameters[0].Name != "debug" {
+		t.Fatalf("expected debug parameter, got: %+v", report.Parameters)
+	}
+	var sawPageDiscovery, sawLimitValueAware bool
+	for _, item := range report.InconclusiveCandidates {
+		if item.Name == "page" && item.Stage == "discovery" {
+			sawPageDiscovery = true
+		}
+		if item.Name == "limit" && item.Stage == "value_aware" {
+			sawLimitValueAware = true
+		}
+	}
+	if !sawPageDiscovery || !sawLimitValueAware {
+		t.Fatalf("missing expected inconclusive candidates: %+v", report.InconclusiveCandidates)
+	}
+	if report.ValueAware == nil {
+		t.Fatal("missing value_aware summary")
+	}
+	if report.ValueAware.InconclusiveRequests <= 0 {
+		t.Fatalf("expected inconclusive_requests > 0, got: %+v", report.ValueAware)
+	}
+	sum := report.ValueAware.VerifiedRequests +
+		report.ValueAware.MissRequests +
+		report.ValueAware.InconclusiveRequests +
+		report.ValueAware.BudgetExhaustedRequests
+	if sum != report.ValueAware.RequestsUsed {
+		t.Fatalf("request accounting mismatch: sum=%d requests_used=%d summary=%+v", sum, report.ValueAware.RequestsUsed, report.ValueAware)
+	}
+}
